@@ -1,0 +1,181 @@
+import { realizedGainDetailRows, type RealizedGainTransactionInput } from "./metricDetailGroups";
+import type { AssetValuation } from "./types";
+
+export type CurrencyAssetInput = Pick<
+  AssetValuation,
+  "currency" | "quantity" | "currentValue" | "averageCost" | "valueKrw" | "costKrw" | "gainKrw" | "fxRateToKrw"
+>;
+
+export type CurrencyValueBucket = {
+  valueKrw: number;
+  costKrw: number;
+  gainKrw: number;
+  gainRate: number | null;
+};
+
+export type UsdCurrencyValueBucket = CurrencyValueBucket & {
+  valueNative: number;
+  costNative: number;
+  gainNative: number;
+  gainRateNative: number | null;
+  priceGainKrw: number;
+  exchangeGainKrw: number;
+};
+
+export type OverviewCurrencyBreakdown = {
+  krw: CurrencyValueBucket;
+  usd: UsdCurrencyValueBucket;
+  total: CurrencyValueBucket & {
+    assetValueKrw: number;
+    isValueAligned: boolean;
+  };
+};
+
+export type RealizedCurrencyBreakdown = {
+  totalGainKrw: number;
+  krwGainKrw: number;
+  usdGainKrw: number;
+  usdGainNative: number;
+  usdCostNative: number;
+  usdGainRateNative: number | null;
+  usdPriceGainKrw: number;
+  usdExchangeGainKrw: number;
+};
+
+export function buildOverviewCurrencyBreakdown(
+  assets: CurrencyAssetInput[],
+  expectedTotalValueKrw?: number,
+  expectedTotalCostKrw?: number
+): OverviewCurrencyBreakdown {
+  const krwTotals = { valueKrw: 0, costKrw: 0, gainKrw: 0 };
+  const usdTotals = {
+    valueKrw: 0,
+    costKrw: 0,
+    gainKrw: 0,
+    valueNative: 0,
+    costNative: 0,
+    gainNative: 0,
+    priceGainKrw: 0,
+    exchangeGainKrw: 0
+  };
+
+  assets.forEach((asset) => {
+    const valueKrw = Math.round(asset.valueKrw);
+    const costKrw = Math.round(asset.costKrw);
+    const gainKrw = Math.round(asset.gainKrw);
+
+    if (asset.currency.toUpperCase() === "USD") {
+      const valueNative = estimateAssetNativeValue(asset);
+      const costNative = estimateAssetNativeCost(asset);
+      const gainNative = valueNative - costNative;
+      const priceGainKrw = Math.round(gainNative * asset.fxRateToKrw);
+
+      usdTotals.valueKrw += valueKrw;
+      usdTotals.costKrw += costKrw;
+      usdTotals.gainKrw += gainKrw;
+      usdTotals.valueNative += valueNative;
+      usdTotals.costNative += costNative;
+      usdTotals.gainNative += gainNative;
+      usdTotals.priceGainKrw += priceGainKrw;
+      usdTotals.exchangeGainKrw += gainKrw - priceGainKrw;
+      return;
+    }
+
+    krwTotals.valueKrw += valueKrw;
+    krwTotals.costKrw += costKrw;
+    krwTotals.gainKrw += gainKrw;
+  });
+
+  const assetValueKrw = Math.round(krwTotals.valueKrw + usdTotals.valueKrw);
+  const totalValueKrw = Math.round(expectedTotalValueKrw ?? assetValueKrw);
+  const totalCostKrw = Math.round(expectedTotalCostKrw ?? krwTotals.costKrw + usdTotals.costKrw);
+  const totalGainKrw = Math.round(krwTotals.gainKrw + usdTotals.gainKrw);
+
+  return {
+    krw: {
+      ...krwTotals,
+      gainRate: gainRate(krwTotals.gainKrw, krwTotals.costKrw)
+    },
+    usd: {
+      ...usdTotals,
+      gainNative: roundNative(usdTotals.gainNative),
+      valueNative: roundNative(usdTotals.valueNative),
+      costNative: roundNative(usdTotals.costNative),
+      gainRate: gainRate(usdTotals.gainKrw, usdTotals.costKrw),
+      gainRateNative: gainRate(usdTotals.gainNative, usdTotals.costNative)
+    },
+    total: {
+      valueKrw: totalValueKrw,
+      costKrw: totalCostKrw,
+      gainKrw: totalGainKrw,
+      gainRate: gainRate(totalGainKrw, totalCostKrw),
+      assetValueKrw,
+      isValueAligned: Math.abs(assetValueKrw - totalValueKrw) <= 1
+    }
+  };
+}
+
+export function buildRealizedCurrencyBreakdown(
+  transactions: RealizedGainTransactionInput[],
+  basisDate?: string
+): RealizedCurrencyBreakdown {
+  const rows = realizedGainDetailRows(transactions.filter((transaction) => !basisDate || transaction.transactionDate <= basisDate));
+
+  const totals = rows.reduce(
+    (acc, row) => {
+      if (row.currency === "USD") {
+        acc.usdGainKrw += row.gainKrw;
+        acc.usdGainNative += row.gainNative;
+        acc.usdCostNative += row.buyTotalNative;
+        acc.usdPriceGainKrw += row.priceGainKrw;
+        acc.usdExchangeGainKrw += row.exchangeGainKrw;
+      } else {
+        acc.krwGainKrw += row.gainKrw;
+      }
+
+      acc.totalGainKrw += row.gainKrw;
+      return acc;
+    },
+    {
+      totalGainKrw: 0,
+      krwGainKrw: 0,
+      usdGainKrw: 0,
+      usdGainNative: 0,
+      usdCostNative: 0,
+      usdPriceGainKrw: 0,
+      usdExchangeGainKrw: 0
+    }
+  );
+
+  return {
+    ...totals,
+    usdGainNative: roundNative(totals.usdGainNative),
+    usdCostNative: roundNative(totals.usdCostNative),
+    usdGainRateNative: gainRate(totals.usdGainNative, totals.usdCostNative)
+  };
+}
+
+function estimateAssetNativeValue(asset: CurrencyAssetInput) {
+  if (asset.quantity !== null) {
+    if (asset.currentValue !== null) return asset.currentValue * asset.quantity;
+    if (asset.averageCost !== null) return asset.averageCost * asset.quantity;
+  }
+
+  return asset.currentValue ?? 0;
+}
+
+function estimateAssetNativeCost(asset: CurrencyAssetInput) {
+  if (asset.quantity !== null && asset.averageCost !== null) {
+    return asset.quantity * asset.averageCost;
+  }
+
+  return estimateAssetNativeValue(asset);
+}
+
+function gainRate(gain: number, cost: number) {
+  return cost > 0 ? Math.round((gain / cost) * 1000) / 10 : null;
+}
+
+function roundNative(value: number) {
+  return Math.round(value * 100) / 100;
+}

@@ -88,6 +88,18 @@ export type AssetTransaction = {
   createdAt: string;
   assetName: string | null;
   ticker: string | null;
+  lots: AssetTransactionLot[];
+};
+
+export type AssetTransactionLot = {
+  assetId: string;
+  assetName: string;
+  ticker: string | null;
+  currency: string;
+  quantity: number;
+  averageCost: number | null;
+  purchaseFxRateToKrw: number;
+  realizedGainKrw: number;
 };
 
 export type AssetPosition = AssetValuation & {

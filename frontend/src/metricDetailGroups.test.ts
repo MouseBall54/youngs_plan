@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { groupedDividendIncomeRows, groupedUnrealizedGainRows, type DividendTransactionInput, type UnrealizedGainAssetInput } from "./metricDetailGroups";
+import {
+  groupedDividendIncomeRows,
+  groupedUnrealizedGainRows,
+  realizedGainDetailRows,
+  type DividendTransactionInput,
+  type RealizedGainTransactionInput,
+  type UnrealizedGainAssetInput
+} from "./metricDetailGroups";
 
 const baseAsset = {
   type: "stock" as const,
@@ -21,6 +28,19 @@ function dividend(input: Partial<DividendTransactionInput> & Pick<DividendTransa
   return {
     assetId: null,
     positionKey: null,
+    assetName: "AAPL",
+    ticker: "AAPL",
+    ...input
+  };
+}
+
+function realized(input: Partial<RealizedGainTransactionInput> & Pick<RealizedGainTransactionInput, "id" | "accountName" | "transactionDate" | "realizedGainKrw">): RealizedGainTransactionInput {
+  return {
+    quantity: 1,
+    price: 0,
+    amount: null,
+    currency: "KRW",
+    fxRateToKrw: 1,
     assetName: "AAPL",
     ticker: "AAPL",
     ...input
@@ -122,5 +142,160 @@ describe("grouped dividend income rows", () => {
       firstDate: "2026-03-01",
       lastDate: "2026-04-01"
     });
+  });
+});
+
+describe("realized gain detail rows", () => {
+  it("derives buy and sell totals from the existing sell transaction gain", () => {
+    const rows = realizedGainDetailRows([
+      realized({
+        id: "s1",
+        accountName: "Brokerage",
+        transactionDate: "2026-01-10",
+        quantity: 15,
+        price: 300,
+        realizedGainKrw: 2500
+      })
+    ]);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      label: "AAPL",
+      accountName: "Brokerage",
+      quantity: 15,
+      sellUnitPriceKrw: 300,
+      buyTotalKrw: 2000,
+      sellTotalKrw: 4500,
+      gainKrw: 2500,
+      gainRate: 125
+    });
+    expect(rows[0].buyUnitCostKrw).toBeCloseTo(133.333333, 5);
+  });
+
+  it("uses fx-adjusted KRW amounts for foreign currency sells", () => {
+    const [row] = realizedGainDetailRows([
+      realized({
+        id: "s1",
+        accountName: "US",
+        transactionDate: "2026-02-01",
+        quantity: 2,
+        price: 50,
+        currency: "USD",
+        fxRateToKrw: 1300,
+        realizedGainKrw: 30_000
+      })
+    ]);
+
+    expect(row.sellUnitPriceKrw).toBe(65_000);
+    expect(row.buyUnitCostKrw).toBe(50_000);
+    expect(row.sellTotalKrw).toBe(130_000);
+    expect(row.buyTotalKrw).toBe(100_000);
+    expect(row.gainRate).toBe(30);
+  });
+
+  it("keeps loss rows and preserves the realized total sum", () => {
+    const rows = realizedGainDetailRows([
+      realized({ id: "s1", accountName: "Brokerage", transactionDate: "2026-01-10", quantity: 4, price: 80, realizedGainKrw: -80 }),
+      realized({ id: "s2", accountName: "Brokerage", transactionDate: "2026-01-11", quantity: 1, price: 120, realizedGainKrw: 20 })
+    ]);
+
+    expect(rows.map((row) => row.id)).toEqual(["s2", "s1"]);
+    expect(rows[1]).toMatchObject({
+      sellTotalKrw: 320,
+      buyTotalKrw: 400,
+      gainKrw: -80,
+      gainRate: -20
+    });
+    expect(rows.reduce((sum, row) => sum + row.gainKrw, 0)).toBe(-60);
+  });
+
+  it("calculates USD-native realized gain and rate from sell lots", () => {
+    const [row] = realizedGainDetailRows([
+      realized({
+        id: "s1",
+        accountName: "US",
+        transactionDate: "2026-02-01",
+        quantity: 2,
+        price: 50,
+        currency: "USD",
+        fxRateToKrw: 1300,
+        realizedGainKrw: 34_000,
+        lots: [{ quantity: 2, averageCost: 40, purchaseFxRateToKrw: 1200, realizedGainKrw: 34_000 }]
+      })
+    ]);
+
+    expect(row.currency).toBe("USD");
+    expect(row.sellTotalNative).toBe(100);
+    expect(row.buyTotalNative).toBe(80);
+    expect(row.gainNative).toBe(20);
+    expect(row.nativeGainRate).toBe(25);
+    expect(row.sellUnitPriceNative).toBe(50);
+    expect(row.buyUnitCostNative).toBe(40);
+  });
+
+  it("splits USD KRW gain into price gain and exchange gain", () => {
+    const [row] = realizedGainDetailRows([
+      realized({
+        id: "s1",
+        accountName: "US",
+        transactionDate: "2026-02-01",
+        quantity: 2,
+        price: 50,
+        currency: "USD",
+        fxRateToKrw: 1300,
+        realizedGainKrw: 34_000,
+        lots: [{ quantity: 2, averageCost: 40, purchaseFxRateToKrw: 1200, realizedGainKrw: 34_000 }]
+      })
+    ]);
+
+    expect(row.sellTotalKrw).toBe(130_000);
+    expect(row.buyTotalKrw).toBe(96_000);
+    expect(row.priceGainKrw).toBe(26_000);
+    expect(row.exchangeGainKrw).toBe(8_000);
+    expect(row.gainKrw).toBe(34_000);
+    expect(row.gainRate).toBe(35.4);
+    expect(row.exchangeBreakdownAvailable).toBe(true);
+  });
+
+  it("uses zero exchange gain for KRW sells", () => {
+    const [row] = realizedGainDetailRows([
+      realized({
+        id: "s1",
+        accountName: "Brokerage",
+        transactionDate: "2026-02-01",
+        quantity: 2,
+        price: 60,
+        realizedGainKrw: 20,
+        lots: [{ quantity: 2, averageCost: 50, purchaseFxRateToKrw: 1, realizedGainKrw: 20 }]
+      })
+    ]);
+
+    expect(row.currency).toBe("KRW");
+    expect(row.gainNative).toBe(20);
+    expect(row.nativeGainRate).toBe(20);
+    expect(row.exchangeGainKrw).toBe(0);
+    expect(row.exchangeBreakdownAvailable).toBe(false);
+  });
+
+  it("keeps USD loss signs in native and KRW breakdowns", () => {
+    const [row] = realizedGainDetailRows([
+      realized({
+        id: "s1",
+        accountName: "US",
+        transactionDate: "2026-02-01",
+        quantity: 2,
+        price: 40,
+        currency: "USD",
+        fxRateToKrw: 1300,
+        realizedGainKrw: -16_000,
+        lots: [{ quantity: 2, averageCost: 50, purchaseFxRateToKrw: 1200, realizedGainKrw: -16_000 }]
+      })
+    ]);
+
+    expect(row.gainNative).toBe(-20);
+    expect(row.nativeGainRate).toBe(-20);
+    expect(row.priceGainKrw).toBe(-26_000);
+    expect(row.exchangeGainKrw).toBe(10_000);
+    expect(row.gainRate).toBe(-13.3);
   });
 });

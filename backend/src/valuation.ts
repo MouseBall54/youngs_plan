@@ -102,7 +102,7 @@ export function valueAssetsForDate(
     const assetEffectiveLiquidFrom = effectiveLiquidFrom(asset);
 
     return {
-      ...asset,
+      ...valuedAsset,
       valueKrw,
       costKrw,
       gainKrw,

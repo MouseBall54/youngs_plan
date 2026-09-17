@@ -1,4 +1,4 @@
-import { FormEvent, KeyboardEvent, memo, PointerEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, FormEvent, KeyboardEvent, memo, PointerEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -55,7 +55,9 @@ import {
   liquidFromForSaleRestrictionForm,
   liquidFromForSaleRestrictionLot
 } from "./assetFormState";
-import { groupedDividendIncomeRows, groupedUnrealizedGainRows } from "./metricDetailGroups";
+import { timelineChartYAxisTicks } from "./chartScale";
+import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
+import { groupedDividendIncomeRows, groupedUnrealizedGainRows, realizedGainDetailRows } from "./metricDetailGroups";
 import { groupSimulationPointsByMonth, simulationAssetAvailability, simulationAssetState } from "./simulation";
 import type {
   Account,
@@ -168,9 +170,17 @@ type AccountForm = {
   name: string;
   institution: string;
   iconKey: AccountIconKey;
+  cashKrw: string;
+  cashUsd: string;
   liquidityRestricted: boolean;
   liquidityUnlockDate: string;
   liquidityRestrictionReason: string;
+};
+
+type AccountCashSummary = {
+  cashKrw: number;
+  cashUsd: number;
+  cashUsdFxRateToKrw: number | null;
 };
 
 type SimulationIncomeEvent = {
@@ -257,14 +267,34 @@ type DashboardStorageEnvelope = {
 };
 
 type MetricDetailFormat = "money" | "signed";
+type RealizedGainCurrencyView = "krw" | "native";
+type OverviewCurrencyBreakdown = ReturnType<typeof buildOverviewCurrencyBreakdown>;
+type RealizedCurrencyBreakdown = ReturnType<typeof buildRealizedCurrencyBreakdown>;
+
+type MetricDetailDisplay = {
+  amountText: string;
+  rateText?: string;
+  toneValue: number;
+  details: MetricDetailRowDetail[];
+};
+
+type MetricDetailRowDetail = {
+  label: string;
+  value: string;
+  tone?: "neutral" | "positive" | "negative" | "warning";
+  toneValue?: number;
+};
 
 type MetricDetailRow = {
   id: string;
   label: string;
   meta: string;
+  currency?: string;
   amountKrw: number;
   rateText?: string;
   tone?: "neutral" | "positive" | "negative" | "warning";
+  details?: MetricDetailRowDetail[];
+  displayByCurrency?: Partial<Record<RealizedGainCurrencyView, MetricDetailDisplay>>;
 };
 
 type MetricDetail = {
@@ -276,7 +306,22 @@ type MetricDetail = {
   rows: MetricDetailRow[];
   emptyText: string;
   note?: string;
+  summaryItems?: MetricDetailRowDetail[];
   groupRowsByTone?: boolean;
+};
+
+type MetricTone = "neutral" | "positive" | "negative" | "warning";
+
+type MetricTile = {
+  key: string;
+  detailKey?: string;
+  title: string;
+  value: ReactNode;
+  detail?: string;
+  icon: ReactNode;
+  tone?: MetricTone;
+  priority?: "normal" | "high";
+  disabled?: boolean;
 };
 
 type AssetForm = {
@@ -337,6 +382,10 @@ const simulationRangeLabels: Record<SimulationRange, string> = {
   "3y": "3년",
   custom: "직접"
 };
+const realizedGainCurrencyViewLabels: Record<RealizedGainCurrencyView, string> = {
+  native: "통화별 보기",
+  krw: "원화 보기"
+};
 
 const emptyMonthlyIncomeForm = (): SimulationIncomeForm => ({
   accountId: "",
@@ -366,6 +415,8 @@ const emptyAccountForm = (): AccountForm => ({
   name: "",
   institution: "",
   iconKey: defaultAccountIconKey,
+  cashKrw: "",
+  cashUsd: "",
   liquidityRestricted: false,
   liquidityUnlockDate: "",
   liquidityRestrictionReason: ""
@@ -398,7 +449,8 @@ export function App() {
   const [isSearchingTickers, setIsSearchingTickers] = useState(false);
   const [isLoadingFx, setIsLoadingFx] = useState(false);
   const [transactionMode, setTransactionMode] = useState<TransactionMode>("buy");
-  const [showKrwForUsd, setShowKrwForUsd] = useState(false);
+  const [overviewCurrencyView, setOverviewCurrencyView] = useState<RealizedGainCurrencyView>("native");
+  const showKrwForUsd = overviewCurrencyView === "krw";
   const [isTradePanelOpen, setIsTradePanelOpen] = useState(false);
   const [assetSearchInput, setAssetSearchInput] = useState("");
   const [assetSearch, setAssetSearch] = useState("");
@@ -664,7 +716,7 @@ export function App() {
 
   useEffect(() => {
     if (
-      transactionMode !== "sell" ||
+      (transactionMode !== "sell" && transactionMode !== "dividend") ||
       tab !== "assets" ||
       !assetForm.positionKey ||
       assetForm.market !== "us" ||
@@ -698,7 +750,7 @@ export function App() {
           });
         })
         .catch((error) => {
-          if (!cancelled) setStatus(error instanceof Error ? error.message : "매도일 환율을 불러오지 못했습니다.");
+          if (!cancelled) setStatus(error instanceof Error ? error.message : "거래일 환율을 불러오지 못했습니다.");
         })
         .finally(() => {
           if (!cancelled) setIsLoadingFx(false);
@@ -727,6 +779,8 @@ export function App() {
     (summary?.assets ?? []).forEach((asset) => values.set(asset.accountId, (values.get(asset.accountId) ?? 0) + asset.valueKrw));
     return values;
   }, [summary]);
+  const accountCashById = useMemo(() => buildAccountCashSummaries(summary?.assets ?? []), [summary]);
+  const latestUsdFxRate = useMemo(() => latestUsdFxRateFromAssets(summary?.assets ?? []), [summary]);
   const problemAssets = useMemo(() => displayedAssets.filter((asset) => asset.lastPriceError), [displayedAssets]);
   const liquidityRatio = summary?.liquidRatio ?? 0;
   const lockedRatio = Math.max(0, 100 - liquidityRatio);
@@ -736,11 +790,90 @@ export function App() {
     () => buildSimulation(summary?.assets ?? [], simulationIncomes, accounts, today, simulationEndDate),
     [summary, simulationIncomes, accounts, simulationEndDate]
   );
+  const overviewCurrencyBreakdown = useMemo(
+    () => (summary ? buildOverviewCurrencyBreakdown(summary.assets, summary.totalValueKrw, summary.totalCostKrw) : null),
+    [summary]
+  );
+  const overviewRealizedCurrencyBreakdown = useMemo(() => buildRealizedCurrencyBreakdown(transactions, targetDate), [transactions, targetDate]);
   const overviewMetricDetails = useMemo(
     () => (summary ? buildSummaryMetricDetails(summary, transactions, targetDate) : new Map<string, MetricDetail>()),
     [summary, transactions, targetDate]
   );
   const activeOverviewDetail = activeOverviewMetric ? overviewMetricDetails.get(activeOverviewMetric) ?? null : null;
+  const overviewUnrealizedDisplay = overviewUnrealizedMetricDisplay(summary, overviewCurrencyBreakdown, overviewCurrencyView);
+  const overviewRealizedDisplay = overviewRealizedMetricDisplay(summary, overviewRealizedCurrencyBreakdown, overviewCurrencyView);
+  const overviewPriorityMetrics: MetricTile[] = [
+    {
+      key: "liquid",
+      detailKey: "liquid",
+      title: "현금화 가능",
+      value: compactKrw(summary?.liquidValueKrw ?? 0),
+      detail: `${formatPercent(liquidityRatio)} 즉시 대응 가능`,
+      icon: <CircleDollarSign />,
+      tone: "positive",
+      priority: "high",
+      disabled: !summary
+    },
+    {
+      key: "locked",
+      detailKey: "locked",
+      title: "제한 자산",
+      value: compactKrw(summary?.lockedValueKrw ?? 0),
+      detail: `계좌 ${compactKrw(summary?.accountLockedValueKrw ?? 0)} · 자산 ${compactKrw(summary?.assetLockedValueKrw ?? 0)}`,
+      icon: <Landmark />,
+      tone: "warning",
+      priority: "high",
+      disabled: !summary
+    },
+    {
+      key: "total-income",
+      detailKey: "total-income",
+      title: "총수익",
+      value: compactSignedKrw(summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0),
+      detail: overviewTotalIncomeDetail(summary),
+      icon: <LineChart />,
+      tone: (summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0) >= 0 ? "positive" : "negative",
+      priority: "high",
+      disabled: !summary
+    }
+  ];
+  const overviewSecondaryMetrics: MetricTile[] = [
+    {
+      key: "total-cost",
+      title: "원금",
+      value: compactKrw(summary?.totalCostKrw ?? 0),
+      icon: <WalletCards />
+    },
+    {
+      key: "unrealized",
+      detailKey: "unrealized",
+      title: "평가손익",
+      value: overviewUnrealizedDisplay.value,
+      detail: overviewUnrealizedDisplay.detail,
+      icon: <LineChart />,
+      tone: overviewUnrealizedDisplay.tone,
+      disabled: !summary
+    },
+    {
+      key: "realized",
+      detailKey: "realized",
+      title: "차익실현",
+      value: overviewRealizedDisplay.value,
+      detail: overviewRealizedDisplay.detail,
+      icon: <Banknote />,
+      tone: overviewRealizedDisplay.tone,
+      disabled: !summary
+    },
+    {
+      key: "dividend",
+      detailKey: "dividend",
+      title: "배당수익",
+      value: compactSignedKrw(summary?.dividendIncomeKrw ?? 0),
+      icon: <CircleDollarSign />,
+      tone: "positive",
+      disabled: !summary
+    }
+  ];
   const displayedDashboardDate = summary?.date ?? null;
   const isShowingDifferentDate = displayedDashboardDate !== null && displayedDashboardDate !== targetDate;
 
@@ -768,12 +901,31 @@ export function App() {
       setStatus("현금화 제한 계좌는 해지 가능일을 입력해 주세요.");
       return;
     }
+    const cashKrw = parseAccountCashAmount(accountForm.cashKrw);
+    if (!cashKrw.ok) {
+      setFeedback("");
+      setStatus("원화 현금은 0 이상의 숫자로 입력해 주세요.");
+      return;
+    }
+    const cashUsd = parseAccountCashAmount(accountForm.cashUsd);
+    if (!cashUsd.ok) {
+      setFeedback("");
+      setStatus("달러 현금은 0 이상의 숫자로 입력해 주세요.");
+      return;
+    }
 
     try {
       setFeedback("");
       setStatus("");
       setIsSavingAccount(true);
-      const accountInput = accountInputFromForm(accountForm);
+      let cashUsdFxRateToKrw = editingAccountId
+        ? accountCashById.get(editingAccountId)?.cashUsdFxRateToKrw ?? latestUsdFxRate
+        : latestUsdFxRate;
+      if (cashUsd.value > 0 && (!cashUsdFxRateToKrw || cashUsdFxRateToKrw <= 1)) {
+        const rate = await fetchUsdKrwRate();
+        cashUsdFxRateToKrw = rate.rate;
+      }
+      const accountInput = accountInputFromForm(accountForm, cashKrw.value, cashUsd.value, cashUsdFxRateToKrw);
       const account = editingAccountId
         ? await updateAccount(editingAccountId, accountInput)
         : await createAccount(accountInput);
@@ -1058,11 +1210,14 @@ export function App() {
   }
 
   function startAccountEdit(account: Account) {
+    const cash = accountCashById.get(account.id);
     setEditingAccountId(account.id);
     setAccountForm({
       name: account.name,
       institution: account.institution ?? "",
       iconKey: accountIconOptionFor(account.iconKey).key,
+      cashKrw: cashInputValue(cash?.cashKrw ?? 0),
+      cashUsd: cashInputValue(cash?.cashUsd ?? 0),
       liquidityRestricted: account.liquidityRestricted,
       liquidityUnlockDate: account.liquidityUnlockDate ?? "",
       liquidityRestrictionReason: account.liquidityRestrictionReason ?? ""
@@ -1085,6 +1240,7 @@ export function App() {
     setAssetForm(emptyAssetForm);
     setTickerResults([]);
     setIsTradePanelOpen(true);
+    requestTradePanelFocus();
   }
 
   function resetAccountForm() {
@@ -1268,6 +1424,13 @@ export function App() {
             onChange={(event) => changeTargetDate(event.target.value)}
           />
         </label>
+        <div className="controlCurrencyToggle" role="group" aria-label="표시 통화 기준">
+          <Segmented
+            options={realizedGainCurrencyViewLabels}
+            value={overviewCurrencyView}
+            onChange={(value) => setOverviewCurrencyView(value as RealizedGainCurrencyView)}
+          />
+        </div>
         <button
           className="priceRefreshButton"
           type="button"
@@ -1315,93 +1478,59 @@ export function App() {
         <>
           <section className="heroCard">
             <div className="heroPrimary">
-              <span>총 평가액</span>
-              <strong>{formatKrw(summary?.totalValueKrw ?? 0)}</strong>
-              <p className={gainClass(summary?.totalGainKrw ?? 0)}>
-                총수익률 {formatPercent(summary?.totalGainRate)} · {formatSignedKrw(summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0)}
-              </p>
-            </div>
-            <div className="heroLiquidity" aria-label="현금화 가능 비율">
-              <div>
-                <span>현금화 가능</span>
-                <b>{formatPercent(liquidityRatio)}</b>
+              <div className="heroAssetTotal">
+                <span>총 자산 현황</span>
+                <strong>{formatKrw(summary?.totalValueKrw ?? 0)}</strong>
               </div>
-              <LiquiditySplitBar liquidRatio={liquidityRatio} />
-              <div className="liquidityAmounts">
-                <span>{compactKrw(summary?.liquidValueKrw ?? 0)}</span>
-                <span>{compactKrw(summary?.lockedValueKrw ?? 0)} 제한</span>
-              </div>
-              {(summary?.lockedValueKrw ?? 0) > 0 && (
-                <div className="liquidityReasonAmounts">
-                  <span>계좌 제한 {compactKrw(summary?.accountLockedValueKrw ?? 0)}</span>
-                  <span>자산 제한 {compactKrw(summary?.assetLockedValueKrw ?? 0)}</span>
-                </div>
+              <span>통화별 자산 구성</span>
+              <p className={gainClass(summary?.unrealizedGainKrw ?? 0)}>{overviewHeroIncomeText(summary)}</p>
+              {overviewCurrencyBreakdown && (
+                <CurrencyComposition breakdown={overviewCurrencyBreakdown}>
+                  <div className="heroLiquidity" aria-label="현금화 가능 비율">
+                    <div>
+                      <span>현금화 가능</span>
+                      <b>{formatPercent(liquidityRatio)}</b>
+                    </div>
+                    <LiquiditySplitBar liquidRatio={liquidityRatio} />
+                    <div className="liquidityAmounts">
+                      <span>{compactKrw(summary?.liquidValueKrw ?? 0)}</span>
+                      <span>{compactKrw(summary?.lockedValueKrw ?? 0)} 제한</span>
+                    </div>
+                    {(summary?.lockedValueKrw ?? 0) > 0 && (
+                      <div className="liquidityReasonAmounts">
+                        <span>계좌 제한 {compactKrw(summary?.accountLockedValueKrw ?? 0)}</span>
+                        <span>자산 제한 {compactKrw(summary?.assetLockedValueKrw ?? 0)}</span>
+                      </div>
+                    )}
+                  </div>
+                </CurrencyComposition>
               )}
             </div>
           </section>
 
-          <section className="priorityMetrics" aria-label="핵심 자산 지표">
-            <Metric
-              title="현금화 가능"
-              value={compactKrw(summary?.liquidValueKrw ?? 0)}
-              detail={`${formatPercent(liquidityRatio)} 즉시 대응 가능`}
-              icon={<CircleDollarSign />}
-              tone="positive"
-              priority="high"
-              selected={Boolean(summary && activeOverviewMetric === "liquid")}
-              onClick={summary ? () => toggleOverviewMetric("liquid") : undefined}
-            />
-            <Metric
-              title="제한 자산"
-              value={compactKrw(summary?.lockedValueKrw ?? 0)}
-              detail={`계좌 ${compactKrw(summary?.accountLockedValueKrw ?? 0)} · 자산 ${compactKrw(summary?.assetLockedValueKrw ?? 0)}`}
-              icon={<Landmark />}
-              tone="warning"
-              priority="high"
-              selected={Boolean(summary && activeOverviewMetric === "locked")}
-              onClick={summary ? () => toggleOverviewMetric("locked") : undefined}
-            />
-            <Metric
-              title="총수익"
-              value={compactSignedKrw(summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0)}
-              detail={`총수익률 ${formatPercent(summary?.totalGainRate)}`}
-              icon={<LineChart />}
-              tone={(summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0) >= 0 ? "positive" : "negative"}
-              priority="high"
-              selected={Boolean(summary && activeOverviewMetric === "total-income")}
-              onClick={summary ? () => toggleOverviewMetric("total-income") : undefined}
-            />
-          </section>
+          <MetricGrid
+            className="priorityMetrics"
+            ariaLabel="핵심 자산 지표"
+            metrics={overviewPriorityMetrics}
+            activeMetric={activeOverviewMetric}
+            activeDetail={activeOverviewDetail}
+            detailPanelIdPrefix="overview-metric-detail"
+            currencyView={overviewCurrencyView}
+            onToggle={toggleOverviewMetric}
+            onClose={() => setActiveOverviewMetric(null)}
+          />
 
-          <section className="secondaryMetrics" aria-label="보조 자산 지표">
-            <Metric title="원금" value={compactKrw(summary?.totalCostKrw ?? 0)} icon={<WalletCards />} />
-            <Metric
-              title="평가손익"
-              value={compactSignedKrw(summary?.unrealizedGainKrw ?? 0)}
-              icon={<LineChart />}
-              tone={(summary?.unrealizedGainKrw ?? 0) >= 0 ? "positive" : "negative"}
-              selected={Boolean(summary && activeOverviewMetric === "unrealized")}
-              onClick={summary ? () => toggleOverviewMetric("unrealized") : undefined}
-            />
-            <Metric
-              title="차익실현"
-              value={compactSignedKrw(summary?.realizedGainKrw ?? 0)}
-              icon={<Banknote />}
-              tone={(summary?.realizedGainKrw ?? 0) >= 0 ? "positive" : "negative"}
-              selected={Boolean(summary && activeOverviewMetric === "realized")}
-              onClick={summary ? () => toggleOverviewMetric("realized") : undefined}
-            />
-            <Metric
-              title="배당수익"
-              value={compactSignedKrw(summary?.dividendIncomeKrw ?? 0)}
-              icon={<CircleDollarSign />}
-              tone="positive"
-              selected={Boolean(summary && activeOverviewMetric === "dividend")}
-              onClick={summary ? () => toggleOverviewMetric("dividend") : undefined}
-            />
-          </section>
-
-          {activeOverviewDetail && <MetricDetailPanel detail={activeOverviewDetail} onClose={() => setActiveOverviewMetric(null)} />}
+          <MetricGrid
+            className="secondaryMetrics"
+            ariaLabel="보조 자산 지표"
+            metrics={overviewSecondaryMetrics}
+            activeMetric={activeOverviewMetric}
+            activeDetail={activeOverviewDetail}
+            detailPanelIdPrefix="overview-metric-detail"
+            currencyView={overviewCurrencyView}
+            onToggle={toggleOverviewMetric}
+            onClose={() => setActiveOverviewMetric(null)}
+          />
 
           {problemAssets.length > 0 && (
             <section className="riskPanel" aria-label="확인 필요한 자산">
@@ -1420,7 +1549,12 @@ export function App() {
                 <span>비중, 평가액, 수익률</span>
               </div>
             </div>
-            <AllocationAnalysis items={summary?.byTypeDetails ?? []} assets={summary?.assets ?? []} labels={assetLabels} />
+            <AllocationAnalysis
+              items={summary?.byTypeDetails ?? []}
+              assets={summary?.assets ?? []}
+              labels={assetLabels}
+              currencyView={overviewCurrencyView}
+            />
           </section>
 
           <section className="panel chartPanel">
@@ -1448,7 +1582,7 @@ export function App() {
                 <span>계좌별 평가액</span>
               </div>
             </div>
-            <AccountBreakdownList items={summary?.byAccountDetails ?? []} assets={summary?.assets ?? []} />
+            <AccountBreakdownList items={summary?.byAccountDetails ?? []} assets={summary?.assets ?? []} currencyView={overviewCurrencyView} />
           </section>
         </>
       )}
@@ -1513,9 +1647,6 @@ export function App() {
                   </option>
                 ))}
               </select>
-              <button className="textButton" type="button" onClick={() => setShowKrwForUsd((current) => !current)}>
-                {showKrwForUsd ? "달러 보기" : "원/달러 보기"}
-              </button>
             </div>
             {isTradePanelOpen && (
               <section className="panel tradeEntryPanel" ref={tradePanelRef}>
@@ -1667,6 +1798,28 @@ export function App() {
                     />
                   </label>
                 </div>
+                <div className="accountCashEditor">
+                  <label className="fieldGroup">
+                    <span>원화 현금</span>
+                    <input
+                      name="cashKrw"
+                      inputMode="decimal"
+                      placeholder="0"
+                      value={accountForm.cashKrw}
+                      onChange={(event) => setAccountForm({ ...accountForm, cashKrw: event.target.value })}
+                    />
+                  </label>
+                  <label className="fieldGroup">
+                    <span>달러 현금</span>
+                    <input
+                      name="cashUsd"
+                      inputMode="decimal"
+                      placeholder="0"
+                      value={accountForm.cashUsd}
+                      onChange={(event) => setAccountForm({ ...accountForm, cashUsd: event.target.value })}
+                    />
+                  </label>
+                </div>
                 <div className="fieldGroup accountIconField">
                   <span>계좌 아이콘</span>
                   <div className="accountIconSelector" role="radiogroup" aria-label="계좌 아이콘">
@@ -1752,6 +1905,7 @@ export function App() {
                   accounts.map((account) => {
                     const accountAssetCount = accountAssetCounts.get(account.id) ?? 0;
                     const accountValueKrw = accountValueById.get(account.id) ?? 0;
+                    const accountCash = accountCashById.get(account.id);
                     const iconOption = accountIconOptionFor(account.iconKey);
                     const AccountIcon = iconOption.Icon;
 
@@ -1784,6 +1938,16 @@ export function App() {
                           <span>
                             <small>연결 자산</small>
                             <b>{accountAssetCount.toLocaleString("ko-KR")}개</b>
+                          </span>
+                        </div>
+                        <div className="accountCashStats">
+                          <span>
+                            <small>KRW 현금</small>
+                            <b>{formatKrw(accountCash?.cashKrw ?? 0)}</b>
+                          </span>
+                          <span>
+                            <small>USD 현금</small>
+                            <b>{formatUsd(accountCash?.cashUsd ?? 0)}</b>
                           </span>
                         </div>
                         {account.liquidityRestricted && (
@@ -1907,6 +2071,46 @@ function ComparisonDashboardView({
   const insights = dashboardRiskInsights(summary, topAssets, accountRows, bottomPerformers, history, targetDate);
   const transactionFlow = buildTransactionFlow(transactions);
   const futureLiquidDelta = simulationResult.finalPoint.liquidValueKrw - summary.liquidValueKrw;
+  const insightKpiMetrics: MetricTile[] = [
+    {
+      key: "total-assets",
+      detailKey: "total-assets",
+      title: "총자산",
+      value: compactKrw(summary.totalValueKrw),
+      detail: `기준일 ${formatDisplayDate(targetDate)}`,
+      icon: <BarChart3 />,
+      priority: "high"
+    },
+    {
+      key: "total-cost",
+      detailKey: "total-cost",
+      title: "총 원금",
+      value: compactKrw(summary.totalCostKrw),
+      detail: "보유 원가 기준",
+      icon: <WalletCards />,
+      priority: "high"
+    },
+    {
+      key: "unrealized",
+      detailKey: "unrealized",
+      title: "평가손익",
+      value: compactSignedKrw(summary.unrealizedGainKrw),
+      detail: `총수익 ${compactSignedKrw(summary.totalIncomeKrw)}`,
+      icon: <TrendingUp />,
+      tone: summary.unrealizedGainKrw >= 0 ? "positive" : "negative",
+      priority: "high"
+    },
+    {
+      key: "locked",
+      detailKey: "locked",
+      title: "제한 금액",
+      value: compactKrw(summary.lockedValueKrw),
+      detail: `계좌 ${compactKrw(summary.accountLockedValueKrw)} · 자산 ${compactKrw(summary.assetLockedValueKrw)}`,
+      icon: <Landmark />,
+      tone: "warning",
+      priority: "high"
+    }
+  ];
 
   return (
     <section className="insightDashboard">
@@ -1938,48 +2142,16 @@ function ComparisonDashboardView({
         </div>
       </section>
 
-      <section className="insightKpiGrid" aria-label="비교 핵심 지표">
-        <Metric
-          title="총자산"
-          value={compactKrw(summary.totalValueKrw)}
-          detail={`기준일 ${formatDisplayDate(targetDate)}`}
-          icon={<BarChart3 />}
-          priority="high"
-          selected={activeInsightMetric === "total-assets"}
-          onClick={() => toggleInsightMetric("total-assets")}
-        />
-        <Metric
-          title="총 원금"
-          value={compactKrw(summary.totalCostKrw)}
-          detail="보유 원가 기준"
-          icon={<WalletCards />}
-          priority="high"
-          selected={activeInsightMetric === "total-cost"}
-          onClick={() => toggleInsightMetric("total-cost")}
-        />
-        <Metric
-          title="평가손익"
-          value={compactSignedKrw(summary.unrealizedGainKrw)}
-          detail={`총수익 ${compactSignedKrw(summary.totalIncomeKrw)}`}
-          icon={<TrendingUp />}
-          tone={summary.unrealizedGainKrw >= 0 ? "positive" : "negative"}
-          priority="high"
-          selected={activeInsightMetric === "unrealized"}
-          onClick={() => toggleInsightMetric("unrealized")}
-        />
-        <Metric
-          title="제한 금액"
-          value={compactKrw(summary.lockedValueKrw)}
-          detail={`계좌 ${compactKrw(summary.accountLockedValueKrw)} · 자산 ${compactKrw(summary.assetLockedValueKrw)}`}
-          icon={<Landmark />}
-          tone="warning"
-          priority="high"
-          selected={activeInsightMetric === "locked"}
-          onClick={() => toggleInsightMetric("locked")}
-        />
-      </section>
-
-      {activeInsightDetail && <MetricDetailPanel detail={activeInsightDetail} onClose={() => setActiveInsightMetric(null)} />}
+      <MetricGrid
+        className="insightKpiGrid"
+        ariaLabel="비교 핵심 지표"
+        metrics={insightKpiMetrics}
+        activeMetric={activeInsightMetric}
+        activeDetail={activeInsightDetail}
+        detailPanelIdPrefix="insight-metric-detail"
+        onToggle={toggleInsightMetric}
+        onClose={() => setActiveInsightMetric(null)}
+      />
 
       <section className="insightGrid">
         <article className="insightPanel wide">
@@ -2506,6 +2678,42 @@ function SimulationView({
     setActiveIncomeFormType(null);
   }
 
+  const simulationMetrics: MetricTile[] = [
+    {
+      key: "simulation-total",
+      detailKey: "simulation-total",
+      title: "예상 총자산",
+      value: compactKrw(finalPoint.totalValueKrw),
+      detail: `시작 대비 ${compactSignedKrw(finalDeltaKrw)}`,
+      icon: <BarChart3 />
+    },
+    {
+      key: "simulation-liquid",
+      detailKey: "simulation-liquid",
+      title: "현금화 가능",
+      value: compactKrw(finalPoint.liquidValueKrw),
+      icon: <CircleDollarSign />,
+      tone: "positive"
+    },
+    {
+      key: "simulation-locked",
+      detailKey: "simulation-locked",
+      title: "제한 자산",
+      value: compactKrw(finalPoint.lockedValueKrw),
+      detail: `계좌 ${compactKrw(finalPoint.accountLockedValueKrw)} · 자산 ${compactKrw(finalPoint.assetLockedValueKrw)}`,
+      icon: <Landmark />,
+      tone: "warning"
+    },
+    {
+      key: "simulation-income",
+      detailKey: "simulation-income",
+      title: "누적 예상 수입",
+      value: compactKrw(result.cumulativeIncomeKrw),
+      detail: `입력값 ${incomes.length}개`,
+      icon: <Banknote />
+    }
+  ];
+
   return (
     <section className="simulationPage">
       <section className="simulationHero">
@@ -2534,43 +2742,16 @@ function SimulationView({
         </div>
       </section>
 
-      <section className="simulationMetricGrid" aria-label="시뮬레이션 요약">
-        <Metric
-          title="예상 총자산"
-          value={compactKrw(finalPoint.totalValueKrw)}
-          detail={`시작 대비 ${compactSignedKrw(finalDeltaKrw)}`}
-          icon={<BarChart3 />}
-          selected={activeSimulationMetric === "simulation-total"}
-          onClick={() => toggleSimulationMetric("simulation-total")}
-        />
-        <Metric
-          title="현금화 가능"
-          value={compactKrw(finalPoint.liquidValueKrw)}
-          icon={<CircleDollarSign />}
-          tone="positive"
-          selected={activeSimulationMetric === "simulation-liquid"}
-          onClick={() => toggleSimulationMetric("simulation-liquid")}
-        />
-        <Metric
-          title="제한 자산"
-          value={compactKrw(finalPoint.lockedValueKrw)}
-          detail={`계좌 ${compactKrw(finalPoint.accountLockedValueKrw)} · 자산 ${compactKrw(finalPoint.assetLockedValueKrw)}`}
-          icon={<Landmark />}
-          tone="warning"
-          selected={activeSimulationMetric === "simulation-locked"}
-          onClick={() => toggleSimulationMetric("simulation-locked")}
-        />
-        <Metric
-          title="누적 예상 수입"
-          value={compactKrw(result.cumulativeIncomeKrw)}
-          detail={`입력값 ${incomes.length}개`}
-          icon={<Banknote />}
-          selected={activeSimulationMetric === "simulation-income"}
-          onClick={() => toggleSimulationMetric("simulation-income")}
-        />
-      </section>
-
-      {activeSimulationDetail && <MetricDetailPanel detail={activeSimulationDetail} onClose={() => setActiveSimulationMetric(null)} />}
+      <MetricGrid
+        className="simulationMetricGrid"
+        ariaLabel="시뮬레이션 요약"
+        metrics={simulationMetrics}
+        activeMetric={activeSimulationMetric}
+        activeDetail={activeSimulationDetail}
+        detailPanelIdPrefix="simulation-metric-detail"
+        onToggle={toggleSimulationMetric}
+        onClose={() => setActiveSimulationMetric(null)}
+      />
 
       <section className="panel simulationChartPanel">
         <div className="sectionHeader">
@@ -2757,6 +2938,7 @@ function SimulationChart({
   onSelectDate: (date: string) => void;
 }) {
   const chartRef = useRef<HTMLDivElement | null>(null);
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const width = 340;
   const height = 180;
   const leftPadding = 46;
@@ -2776,7 +2958,7 @@ function SimulationChart({
   const linePoints = (selector: (point: SimulationPoint) => number) =>
     points.map((point, index) => `${toX(index)},${toY(selector(point))}`).join(" ");
   const selectedIndex = points.findIndex((point) => point.date === selectedDate);
-  const activeIndex = selectedIndex >= 0 ? selectedIndex : Math.max(0, points.length - 1);
+  const activeIndex = hoverIndex ?? (selectedIndex >= 0 ? selectedIndex : Math.max(0, points.length - 1));
   const activePoint = points[activeIndex] ?? null;
   const activeX = activePoint ? toX(activeIndex) : 0;
   const labelX = activeX > width / 2 ? activeX - 123 : activeX + 8;
@@ -2794,14 +2976,24 @@ function SimulationChart({
     moveSelectedPoint(event.key === "ArrowRight" ? 1 : -1);
   }
 
-  function selectPoint(event: PointerEvent<SVGSVGElement>, shouldFocus = false) {
-    if (points.length === 0) return;
-    if (shouldFocus) chartRef.current?.focus({ preventScroll: true });
+  function pointIndexAt(event: PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const chartRight = width - rightPadding;
     const x = Math.max(leftPadding, Math.min(chartRight, ((event.clientX - rect.left) / rect.width) * width));
     const index = points.length > 1 ? Math.round((x - leftPadding) / (xStep || 1)) : 0;
-    onSelectDate(points[Math.max(0, Math.min(points.length - 1, index))].date);
+    return Math.max(0, Math.min(points.length - 1, index));
+  }
+
+  function selectPoint(event: PointerEvent<SVGSVGElement>, shouldFocus = false) {
+    if (points.length === 0) return;
+    if (shouldFocus) chartRef.current?.focus({ preventScroll: true });
+    setHoverIndex(null);
+    onSelectDate(points[pointIndexAt(event)].date);
+  }
+
+  function hoverPoint(event: PointerEvent<SVGSVGElement>) {
+    if (points.length === 0) return;
+    setHoverIndex(pointIndexAt(event));
   }
 
   if (points.length === 0) {
@@ -2823,8 +3015,13 @@ function SimulationChart({
         aria-label="시뮬레이션 미래 추이 그래프"
         onPointerDown={(event) => selectPoint(event, true)}
         onPointerMove={(event) => {
-          if (event.buttons > 0 || event.pointerType === "touch") selectPoint(event);
+          if (event.pointerType === "touch") {
+            if (event.buttons > 0) selectPoint(event);
+            return;
+          }
+          hoverPoint(event);
         }}
+        onPointerLeave={() => setHoverIndex(null)}
       >
         <g className="chartGrid">
           {yTicks.map((tick, index) => (
@@ -4127,7 +4324,7 @@ const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }
   const chartBottom = height - bottomPadding;
   const chartData = useMemo(() => {
     const rawMaxValue = Math.max(1, ...points.flatMap((point) => [point.totalValueKrw, point.liquidValueKrw]));
-    const yTicks = chartYAxisTicks(rawMaxValue);
+    const yTicks = timelineChartYAxisTicks(rawMaxValue);
     const maxValue = yTicks[yTicks.length - 1]?.value ?? rawMaxValue;
     const xStep = points.length > 1 ? (width - leftPadding - rightPadding) / (points.length - 1) : 0;
     const toX = (index: number) => (points.length > 1 ? leftPadding + index * xStep : (leftPadding + width - rightPadding) / 2);
@@ -4208,7 +4405,8 @@ const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }
         aria-label="자산 추이 그래프"
         onPointerDown={(event) => selectPoint(event, true)}
         onPointerMove={(event) => {
-          if (event.buttons > 0 || event.pointerType === "touch") selectPoint(event);
+          if (event.pointerType === "touch" && event.buttons === 0) return;
+          selectPoint(event);
         }}
         onPointerLeave={() => {
           if (document.activeElement !== chartRef.current) setActiveIndex(null);
@@ -4411,11 +4609,13 @@ function AllocationPie({
 function AllocationAnalysis({
   items,
   assets,
-  labels = {}
+  labels = {},
+  currencyView
 }: {
   items: BreakdownItem[];
   assets: AssetValuation[];
   labels?: Record<string, string>;
+  currencyView: RealizedGainCurrencyView;
 }) {
   const [activeBreakdownCategory, setActiveBreakdownCategory] = useState<string | null>(null);
   const visibleItems = items.filter((item) => item.valueKrw > 0);
@@ -4443,6 +4643,7 @@ function AllocationAnalysis({
         {visibleItems.map((item, index) => {
           const color = allocationColors[index % allocationColors.length];
           const isActive = activeBreakdownCategory === item.key;
+          const groupAssets = categoryAssetsForBreakdown(assets, item.key);
           const details = isActive ? activeDetails : [];
 
           return (
@@ -4456,7 +4657,7 @@ function AllocationAnalysis({
                   <i style={{ background: color }} />
                   <strong>{labels[item.key] ?? item.label}</strong>
                 </span>
-                <span className="allocationAmount">{formatKrw(item.valueKrw)}</span>
+                <span className="allocationAmount">{allocationBreakdownAmount(groupAssets, item.valueKrw, currencyView)}</span>
                 <b>{formatPercent(item.share)}</b>
                 <span className="allocationBar" aria-hidden="true">
                   <i style={{ width: `${Math.min(100, item.share)}%`, background: color }} />
@@ -4467,6 +4668,7 @@ function AllocationAnalysis({
                   details={details}
                   groupShareLabel="분류 내"
                   variant="compact"
+                  currencyView={currencyView}
                   amountFormatter={formatKrwThousands}
                   signedAmountFormatter={formatSignedKrwThousands}
                 />
@@ -4483,14 +4685,16 @@ function AllocationDetailList({
   details,
   groupShareLabel,
   variant = "full",
+  currencyView = "krw",
   amountFormatter = formatKrw,
   signedAmountFormatter = formatSignedKrw
 }: {
   details: AssetDetailItem[];
   groupShareLabel: string;
   variant?: "full" | "compact";
-  amountFormatter?: (value: number) => string;
-  signedAmountFormatter?: (value: number) => string;
+  currencyView?: RealizedGainCurrencyView;
+  amountFormatter?: (value: number) => ReactNode;
+  signedAmountFormatter?: (value: number) => ReactNode;
 }) {
   if (details.length === 0) {
     return <span className="allocationDetailEmpty">세부 자산 없음</span>;
@@ -4499,17 +4703,19 @@ function AllocationDetailList({
   return (
     <div className="allocationDetails">
       {details.map((detail) => {
+        const gainDisplay = allocationDetailGainAmount(detail, currencyView, signedAmountFormatter);
+        const gainTextClass = currencyView === "native" ? "gain" : gainClass(detail.gainKrw);
         const rowContent =
           variant === "compact" ? (
             <>
               <span className="allocationDetailMain">
                 <strong>{detail.name}</strong>
-                <span className={gainClass(detail.gainKrw)}>{signedAmountFormatter(detail.gainKrw)}</span>
+                <span className={gainTextClass}>{gainDisplay}</span>
               </span>
               <span className="allocationDetailStats compact">
                 <span className="allocationValueStat">
                   <em>평가금</em>
-                  <b>{amountFormatter(detail.valueKrw)}</b>
+                  <b>{allocationDetailAmount(detail, "value", currencyView, amountFormatter)}</b>
                 </span>
                 <span>
                   <em>수익률</em>
@@ -4528,15 +4734,15 @@ function AllocationDetailList({
               <span className="allocationDetailStats">
                 <span>
                   <em>원금</em>
-                  <b>{amountFormatter(detail.costKrw)}</b>
+                  <b>{allocationDetailAmount(detail, "cost", currencyView, amountFormatter)}</b>
                 </span>
                 <span>
                   <em>평가</em>
-                  <b>{amountFormatter(detail.valueKrw)}</b>
+                  <b>{allocationDetailAmount(detail, "value", currencyView, amountFormatter)}</b>
                 </span>
                 <span>
                   <em>손익</em>
-                  <b className={gainClass(detail.gainKrw)}>{signedAmountFormatter(detail.gainKrw)}</b>
+                  <b className={gainTextClass}>{gainDisplay}</b>
                 </span>
                 <span>
                   <em>수익률</em>
@@ -4654,22 +4860,31 @@ type AssetDetailItem = {
   gainRate: number | null;
   groupShare: number | null;
   totalShare: number | null;
+  currencyBreakdown: OverviewCurrencyBreakdown;
 };
 
 function categoryAssetDetails(assets: AssetValuation[], category: string, categoryValueKrw: number) {
   const totalValueKrw = assets.reduce((sum, asset) => sum + Math.max(0, asset.valueKrw), 0);
   return assetDetailItems(
-    assets.filter((asset) => asset.type === category && asset.valueKrw > 0),
+    categoryAssetsForBreakdown(assets, category),
     categoryValueKrw,
     totalValueKrw
   );
 }
 
 function accountAssetDetails(assets: AssetValuation[], accountId: string) {
-  const accountAssets = assets.filter((asset) => (asset.accountId === accountId || asset.accountName === accountId) && asset.valueKrw > 0);
+  const accountAssets = accountAssetsForBreakdown(assets, accountId);
   const accountValueKrw = accountAssets.reduce((sum, asset) => sum + asset.valueKrw, 0);
   const totalValueKrw = assets.reduce((sum, asset) => sum + Math.max(0, asset.valueKrw), 0);
   return assetDetailItems(accountAssets, accountValueKrw, totalValueKrw);
+}
+
+function categoryAssetsForBreakdown(assets: AssetValuation[], category: string) {
+  return assets.filter((asset) => asset.type === category && asset.valueKrw > 0);
+}
+
+function accountAssetsForBreakdown(assets: AssetValuation[], accountId: string) {
+  return assets.filter((asset) => (asset.accountId === accountId || asset.accountName === accountId) && asset.valueKrw > 0);
 }
 
 function assetDetailItems(assets: AssetValuation[], groupValueKrw: number, totalValueKrw: number) {
@@ -4682,6 +4897,7 @@ function assetDetailItems(assets: AssetValuation[], groupValueKrw: number, total
   return Array.from(grouped.entries())
     .map(([key, group]) => {
       const asset = aggregateAssetGroup(group);
+      const currencyBreakdown = buildOverviewCurrencyBreakdown(group, asset.valueKrw, asset.costKrw);
       return {
         key,
         name: asset.name,
@@ -4690,10 +4906,84 @@ function assetDetailItems(assets: AssetValuation[], groupValueKrw: number, total
         gainKrw: asset.gainKrw,
         gainRate: asset.gainRate,
         groupShare: groupValueKrw > 0 ? roundNumber((asset.valueKrw / groupValueKrw) * 100, 1) : null,
-        totalShare: totalValueKrw > 0 ? roundNumber((asset.valueKrw / totalValueKrw) * 100, 1) : null
+        totalShare: totalValueKrw > 0 ? roundNumber((asset.valueKrw / totalValueKrw) * 100, 1) : null,
+        currencyBreakdown
       };
     })
     .sort((a, b) => b.valueKrw - a.valueKrw);
+}
+
+type AllocationDetailAmountKind = "cost" | "value";
+
+function allocationBreakdownAmount(assets: AssetValuation[], valueKrw: number, currencyView: RealizedGainCurrencyView) {
+  if (currencyView === "krw") {
+    return formatKrw(valueKrw);
+  }
+
+  const breakdown = buildOverviewCurrencyBreakdown(assets, valueKrw);
+  return formatAllocationCurrencySplitValue(breakdown.krw.valueKrw, breakdown.usd.valueNative);
+}
+
+function allocationDetailAmount(
+  detail: AssetDetailItem,
+  amountKind: AllocationDetailAmountKind,
+  currencyView: RealizedGainCurrencyView,
+  krwFormatter: (value: number) => ReactNode
+) {
+  if (currencyView === "krw") {
+    return krwFormatter(amountKind === "cost" ? detail.costKrw : detail.valueKrw);
+  }
+
+  const breakdown = detail.currencyBreakdown;
+  const krwAmount = amountKind === "cost" ? breakdown.krw.costKrw : breakdown.krw.valueKrw;
+  const usdAmount = amountKind === "cost" ? breakdown.usd.costNative : breakdown.usd.valueNative;
+  return formatAllocationCurrencySplitValue(krwAmount, usdAmount);
+}
+
+function allocationDetailGainAmount(
+  detail: AssetDetailItem,
+  currencyView: RealizedGainCurrencyView,
+  signedKrwFormatter: (value: number) => ReactNode
+) {
+  if (currencyView === "krw") {
+    return signedKrwFormatter(detail.gainKrw);
+  }
+
+  return formatAllocationCurrencySplitGain(detail.currencyBreakdown.krw.gainKrw, detail.currencyBreakdown.usd.gainNative);
+}
+
+function formatAllocationCurrencySplitValue(krwAmount: number, usdAmount: number) {
+  return formatAllocationCurrencySplit([
+    { key: "usd", value: usdAmount, text: formatUsd(usdAmount) },
+    { key: "krw", value: krwAmount, text: compactKrw(krwAmount) }
+  ]);
+}
+
+function formatAllocationCurrencySplitGain(krwGainKrw: number, usdGainNative: number) {
+  return formatAllocationCurrencySplit([
+    { key: "usd", value: usdGainNative, text: formatSignedUsd(usdGainNative), toneValue: usdGainNative },
+    { key: "krw", value: krwGainKrw, text: compactSignedKrw(krwGainKrw), toneValue: krwGainKrw }
+  ]);
+}
+
+function formatAllocationCurrencySplit(
+  rawParts: Array<{ key: string; value: number; text: string; toneValue?: number }>
+) {
+  const parts = rawParts.filter((part) => Math.abs(part.value) > (part.key === "usd" ? 0.005 : 0.5));
+  const visibleParts = parts.length > 0 ? parts : [rawParts.at(-1) ?? { key: "krw", value: 0, text: compactKrw(0) }];
+
+  return (
+    <span className="allocationCurrencySplitValue">
+      {visibleParts.map((part, index) => (
+        <Fragment key={part.key}>
+          {index > 0 && <span className="allocationCurrencySplitDivider">·</span>}
+          <span className={`allocationCurrencySplitAmount ${part.toneValue === undefined ? "" : gainClass(part.toneValue)}`.trim()}>
+            {part.text}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
 }
 
 function performanceRows(assets: AssetValuation[], direction: "top" | "bottom"): PerformanceRow[] {
@@ -5168,7 +5458,15 @@ function liquidityDashboardColor(key: string) {
   return "";
 }
 
-function AccountBreakdownList({ items, assets }: { items: BreakdownItem[]; assets: AssetValuation[] }) {
+function AccountBreakdownList({
+  items,
+  assets,
+  currencyView
+}: {
+  items: BreakdownItem[];
+  assets: AssetValuation[];
+  currencyView: RealizedGainCurrencyView;
+}) {
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
 
   if (items.length === 0) {
@@ -5179,6 +5477,7 @@ function AccountBreakdownList({ items, assets }: { items: BreakdownItem[]; asset
     <div className="allocationBreakdownList">
       {items.map((item, index) => {
         const color = allocationColors[index % allocationColors.length];
+        const groupAssets = accountAssetsForBreakdown(assets, item.key);
         const details = accountAssetDetails(assets, item.key);
         const isActive = activeAccountId === item.key;
 
@@ -5189,7 +5488,7 @@ function AccountBreakdownList({ items, assets }: { items: BreakdownItem[]; asset
                 <i style={{ background: color }} />
                 <strong>{item.label}</strong>
               </span>
-              <span className="allocationAmount">{formatKrw(item.valueKrw)}</span>
+              <span className="allocationAmount">{allocationBreakdownAmount(groupAssets, item.valueKrw, currencyView)}</span>
               <b className={gainClass(item.gainKrw)}>{formatPercent(item.gainRate)}</b>
               <span className="allocationBar" aria-hidden="true">
                 <i style={{ width: `${Math.min(100, item.share)}%`, background: color }} />
@@ -5199,6 +5498,7 @@ function AccountBreakdownList({ items, assets }: { items: BreakdownItem[]; asset
               <AllocationDetailList
                 details={details}
                 groupShareLabel="계좌 내"
+                currencyView={currencyView}
                 amountFormatter={formatKrwThousands}
                 signedAmountFormatter={formatSignedKrwThousands}
               />
@@ -5230,6 +5530,105 @@ function Segmented({
   );
 }
 
+function overviewUnrealizedMetricDisplay(
+  summary: Summary | null,
+  breakdown: OverviewCurrencyBreakdown | null,
+  currencyView: RealizedGainCurrencyView
+): { value: ReactNode; detail?: string; tone: MetricTone } {
+  if (!summary || !breakdown) {
+    return { value: compactSignedKrw(0), detail: "데이터 대기 중", tone: "neutral" };
+  }
+
+  if (currencyView === "native") {
+    return {
+      value: formatCurrencySplitGain(breakdown.krw.gainKrw, breakdown.usd.gainNative),
+      detail: `원화 환산 총액 ${compactSignedKrw(summary.unrealizedGainKrw)}`,
+      tone: metricValueTone(summary.unrealizedGainKrw)
+    };
+  }
+
+  return {
+    value: compactSignedKrw(summary.unrealizedGainKrw),
+    detail: "USD 자산 환율 반영",
+    tone: metricValueTone(summary.unrealizedGainKrw)
+  };
+}
+
+function overviewRealizedMetricDisplay(
+  summary: Summary | null,
+  breakdown: RealizedCurrencyBreakdown,
+  currencyView: RealizedGainCurrencyView
+): { value: ReactNode; detail?: string; tone: MetricTone } {
+  if (!summary) {
+    return { value: compactSignedKrw(0), detail: "데이터 대기 중", tone: "neutral" };
+  }
+
+  if (currencyView === "native") {
+    return {
+      value: formatCurrencySplitGain(breakdown.krwGainKrw, breakdown.usdGainNative),
+      detail: `원화 환산 총액 ${compactSignedKrw(summary.realizedGainKrw)}`,
+      tone: metricValueTone(summary.realizedGainKrw)
+    };
+  }
+
+  return {
+    value: compactSignedKrw(summary.realizedGainKrw),
+    detail: "USD 거래 환율 반영",
+    tone: metricValueTone(summary.realizedGainKrw)
+  };
+}
+
+function overviewHeroIncomeText(summary: Summary | null) {
+  if (!summary) {
+    return `평가수익률 ${formatPercent(null)} · 총수익 ${compactSignedKrw(0)} · 평가 ${compactSignedKrw(0)} · 실현 ${compactSignedKrw(0)}`;
+  }
+
+  const parts = [
+    `평가수익률 ${formatPercent(summary.totalGainRate)}`,
+    `총수익 ${compactSignedKrw(summary.totalIncomeKrw)}`,
+    `평가 ${compactSignedKrw(summary.unrealizedGainKrw)}`,
+    `실현 ${compactSignedKrw(summary.realizedGainKrw)}`
+  ];
+
+  if (summary.dividendIncomeKrw !== 0) {
+    parts.push(`배당 ${compactSignedKrw(summary.dividendIncomeKrw)}`);
+  }
+
+  return parts.join(" · ");
+}
+
+function overviewTotalIncomeDetail(summary: Summary | null) {
+  if (!summary) return "데이터 대기 중";
+
+  const parts = [
+    `평가수익률 ${formatPercent(summary.totalGainRate)}`,
+    `평가 ${compactSignedKrw(summary.unrealizedGainKrw)}`,
+    `실현 ${compactSignedKrw(summary.realizedGainKrw)}`
+  ];
+
+  if (summary.dividendIncomeKrw !== 0) {
+    parts.push(`배당 ${compactSignedKrw(summary.dividendIncomeKrw)}`);
+  }
+
+  return parts.join(" · ");
+}
+
+function metricValueTone(value: number): MetricTone {
+  if (value > 0) return "positive";
+  if (value < 0) return "negative";
+  return "neutral";
+}
+
+function formatCurrencySplitGain(krwGainKrw: number, usdGainNative: number) {
+  return (
+    <span className="metricCurrencySplitValue">
+      <span className={`metricCurrencySplitAmount ${gainClass(usdGainNative)}`}>{formatSignedUsd(usdGainNative)}</span>
+      <span className="metricCurrencySplitDivider">·</span>
+      <span className={`metricCurrencySplitAmount ${gainClass(krwGainKrw)}`}>{compactSignedKrw(krwGainKrw)}</span>
+    </span>
+  );
+}
+
 function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransaction[], basisDate: string) {
   const details = new Map<string, MetricDetail>();
   const assets = summary.assets;
@@ -5238,6 +5637,8 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
   const lockedAssets = assets.filter((asset) => !asset.isLiquidByDate);
   const realizedTransactions = transactionsToDate.filter((transaction) => transaction.realizedGainKrw !== 0);
   const dividendTransactions = transactionsToDate.filter((transaction) => transaction.dividendIncomeKrw !== 0);
+  const unrealizedCurrencyBreakdown = buildOverviewCurrencyBreakdown(summary.assets, summary.totalValueKrw, summary.totalCostKrw);
+  const realizedCurrencyBreakdown = buildRealizedCurrencyBreakdown(transactionsToDate);
 
   details.set("total-assets", {
     key: "total-assets",
@@ -5320,6 +5721,7 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
     rows: groupedUnrealizedGainDetailRows(assets),
     emptyText: "평가손익이 있는 보유 자산이 없습니다.",
     note: "현재 보유 자산별 미실현 손익입니다.",
+    summaryItems: unrealizedMetricSummaryItems(summary, unrealizedCurrencyBreakdown),
     groupRowsByTone: true
   });
   details.set("realized", {
@@ -5328,9 +5730,10 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
     totalKrw: summary.realizedGainKrw,
     basisDate,
     format: "signed",
-    rows: transactionDetailRows(realizedTransactions, "realized"),
+    rows: realizedGainMetricDetailRows(realizedTransactions),
     emptyText: "차익실현 거래가 없습니다.",
-    note: "기준일까지 반영된 실현손익 거래입니다.",
+    note: "매도 총액에서 기존 원가를 차감한 실현손익입니다.",
+    summaryItems: realizedMetricSummaryItems(realizedCurrencyBreakdown),
     groupRowsByTone: true
   });
   details.set("dividend", {
@@ -5435,6 +5838,84 @@ function buildSimulationMetricDetails(
   return details;
 }
 
+function unrealizedMetricSummaryItems(summary: Summary, breakdown: OverviewCurrencyBreakdown): MetricDetailRowDetail[] {
+  const items: MetricDetailRowDetail[] = [
+    {
+      label: "평가수익률",
+      value: formatPercent(summary.totalGainRate),
+      tone: metricTone(summary.unrealizedGainKrw),
+      toneValue: summary.unrealizedGainKrw
+    },
+    {
+      label: "원화 자산",
+      value: compactSignedKrw(breakdown.krw.gainKrw),
+      tone: metricTone(breakdown.krw.gainKrw),
+      toneValue: breakdown.krw.gainKrw
+    }
+  ];
+
+  if (breakdown.usd.valueKrw !== 0 || breakdown.usd.costKrw !== 0) {
+    items.push(
+      {
+        label: "USD 가격",
+        value: compactSignedKrw(breakdown.usd.priceGainKrw),
+        tone: metricTone(breakdown.usd.priceGainKrw),
+        toneValue: breakdown.usd.priceGainKrw
+      },
+      {
+        label: "환율",
+        value: compactSignedKrw(breakdown.usd.exchangeGainKrw),
+        tone: metricTone(breakdown.usd.exchangeGainKrw),
+        toneValue: breakdown.usd.exchangeGainKrw
+      },
+      {
+        label: "USD 기준",
+        value: `${formatSignedUsd(breakdown.usd.gainNative)} · ${formatPercent(breakdown.usd.gainRateNative)}`,
+        tone: metricTone(breakdown.usd.gainNative),
+        toneValue: breakdown.usd.gainNative
+      }
+    );
+  }
+
+  return items;
+}
+
+function realizedMetricSummaryItems(breakdown: RealizedCurrencyBreakdown): MetricDetailRowDetail[] {
+  const items: MetricDetailRowDetail[] = [
+    {
+      label: "원화 거래",
+      value: compactSignedKrw(breakdown.krwGainKrw),
+      tone: metricTone(breakdown.krwGainKrw),
+      toneValue: breakdown.krwGainKrw
+    }
+  ];
+
+  if (breakdown.usdGainKrw !== 0 || breakdown.usdPriceGainKrw !== 0 || breakdown.usdExchangeGainKrw !== 0) {
+    items.push(
+      {
+        label: "USD 가격",
+        value: compactSignedKrw(breakdown.usdPriceGainKrw),
+        tone: metricTone(breakdown.usdPriceGainKrw),
+        toneValue: breakdown.usdPriceGainKrw
+      },
+      {
+        label: "환율",
+        value: compactSignedKrw(breakdown.usdExchangeGainKrw),
+        tone: metricTone(breakdown.usdExchangeGainKrw),
+        toneValue: breakdown.usdExchangeGainKrw
+      },
+      {
+        label: "USD 기준",
+        value: `${formatSignedUsd(breakdown.usdGainNative)} · ${formatPercent(breakdown.usdGainRateNative)}`,
+        tone: metricTone(breakdown.usdGainNative),
+        toneValue: breakdown.usdGainNative
+      }
+    );
+  }
+
+  return items;
+}
+
 function assetDetailRows(
   assets: AssetValuation[],
   amountType: "value" | "cost" | "gain",
@@ -5468,16 +5949,78 @@ function groupedUnrealizedGainDetailRows(assets: AssetValuation[]): MetricDetail
   });
 }
 
-function transactionDetailRows(transactions: AssetTransaction[], type: "realized" | "dividend"): MetricDetailRow[] {
-  return [...transactions]
-    .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || Math.abs(metricTransactionAmount(b, type)) - Math.abs(metricTransactionAmount(a, type)))
-    .map((transaction) => ({
-      id: `${type}-${transaction.id}`,
-      label: transaction.assetName ?? (transaction.transactionType === "deposit" ? "현금" : "자산"),
-      meta: `${formatDisplayDate(transaction.transactionDate)} · ${transaction.accountName} · ${transactionLabels[transaction.transactionType]}`,
-      amountKrw: roundMetricAmount(metricTransactionAmount(transaction, type)),
-      tone: metricTone(metricTransactionAmount(transaction, type))
-    }));
+function realizedGainMetricDetailRows(transactions: AssetTransaction[]): MetricDetailRow[] {
+  return realizedGainDetailRows(transactions).map((row) => {
+    const quantityText = row.quantity !== null ? `${formatQuantity(row.quantity)}주` : "-";
+    const tickerText = row.ticker ? ` · ${row.ticker}` : "";
+    const isUsd = row.currency === "USD";
+    const krwDetails: MetricDetailRowDetail[] = [
+      { label: "표시 기준", value: "원화 기준" },
+      { label: "매도일", value: formatDisplayDate(row.transactionDate) },
+      { label: "매도 수량", value: quantityText },
+      { label: "매수 단가", value: formatNullableKrw(row.buyUnitCostKrw) },
+      { label: "매도 단가", value: formatNullableKrw(row.sellUnitPriceKrw) },
+      { label: "매수 총 금액", value: formatKrw(row.buyTotalKrw) },
+      { label: "매도 총 금액", value: formatKrw(row.sellTotalKrw) },
+      { label: isUsd ? "가격 차익/차손" : "실현 수익", value: formatSignedKrw(isUsd ? row.priceGainKrw : row.gainKrw), tone: metricTone(isUsd ? row.priceGainKrw : row.gainKrw), toneValue: isUsd ? row.priceGainKrw : row.gainKrw },
+      ...(isUsd
+        ? [
+            {
+              label: "환차익/환차손",
+              value: row.exchangeBreakdownAvailable ? formatSignedKrw(row.exchangeGainKrw) : "-",
+              tone: metricTone(row.exchangeGainKrw),
+              toneValue: row.exchangeGainKrw
+            },
+            { label: "총 실현손익", value: formatSignedKrw(row.gainKrw), tone: metricTone(row.gainKrw), toneValue: row.gainKrw }
+          ]
+        : []),
+      { label: "실현 수익률", value: formatPercent(row.gainRate), tone: metricTone(row.gainKrw), toneValue: row.gainKrw },
+      ...(isUsd
+        ? [
+            { label: "매수 환율", value: formatNullableFxRate(row.averageBuyFxRateToKrw) },
+            { label: "매도 환율", value: formatFxRate(row.sellFxRateToKrw) }
+          ]
+        : [])
+    ];
+    const nativeDetails: MetricDetailRowDetail[] = isUsd
+      ? [
+          { label: "표시 기준", value: "달러 기준" },
+          { label: "매도일", value: formatDisplayDate(row.transactionDate) },
+          { label: "매도 수량", value: quantityText },
+          { label: "매수 단가", value: formatNullableUsd(row.buyUnitCostNative) },
+          { label: "매도 단가", value: formatNullableUsd(row.sellUnitPriceNative) },
+          { label: "매수 총 금액", value: formatUsd(row.buyTotalNative) },
+          { label: "매도 총 금액", value: formatUsd(row.sellTotalNative) },
+          { label: "실현 수익", value: formatSignedUsd(row.gainNative), tone: metricTone(row.gainNative), toneValue: row.gainNative },
+          { label: "실현 수익률", value: formatPercent(row.nativeGainRate), tone: metricTone(row.gainNative), toneValue: row.gainNative }
+        ]
+      : krwDetails;
+
+    return {
+      id: `realized-${row.id}`,
+      label: row.label,
+      meta: `${formatDisplayDate(row.transactionDate)} · ${row.accountName}${tickerText} · ${row.currency} 매도 ${quantityText}`,
+      currency: row.currency,
+      amountKrw: roundMetricAmount(row.gainKrw),
+      rateText: formatPercent(row.gainRate),
+      tone: metricTone(row.gainKrw),
+      details: krwDetails,
+      displayByCurrency: {
+        krw: {
+          amountText: formatSignedKrw(row.gainKrw),
+          rateText: formatPercent(row.gainRate),
+          toneValue: row.gainKrw,
+          details: krwDetails
+        },
+        native: {
+          amountText: isUsd ? formatSignedUsd(row.gainNative) : formatSignedKrw(row.gainKrw),
+          rateText: formatPercent(isUsd ? row.nativeGainRate : row.gainRate),
+          toneValue: isUsd ? row.gainNative : row.gainKrw,
+          details: nativeDetails
+        }
+      }
+    };
+  });
 }
 
 function groupedDividendIncomeDetailRows(transactions: AssetTransaction[], assets: AssetValuation[]): MetricDetailRow[] {
@@ -5555,10 +6098,6 @@ function metricAssetAmount(asset: AssetValuation, amountType: "value" | "cost" |
   return asset.valueKrw;
 }
 
-function metricTransactionAmount(transaction: AssetTransaction, type: "realized" | "dividend") {
-  return type === "realized" ? transaction.realizedGainKrw : transaction.dividendIncomeKrw;
-}
-
 function baseAssetMeta(asset: AssetValuation) {
   const tickerText = asset.ticker ? ` · ${asset.ticker}` : "";
   return `${asset.accountName} · ${assetLabels[asset.type]}${tickerText}`;
@@ -5602,6 +6141,52 @@ function LiquiditySplitBar({ liquidRatio }: { liquidRatio: number }) {
   );
 }
 
+function CurrencyComposition({ breakdown, children }: { breakdown: OverviewCurrencyBreakdown; children?: ReactNode }) {
+  const krwValueKrw = breakdown.krw.valueKrw;
+  const usdValueKrw = breakdown.usd.valueKrw;
+  const totalValueKrw = krwValueKrw + usdValueKrw;
+  const krwRatio = totalValueKrw > 0 ? roundNumber((krwValueKrw / totalValueKrw) * 100, 1) : 0;
+  const usdRatio = totalValueKrw > 0 ? roundNumber(100 - krwRatio, 1) : 0;
+  const krwWidth = totalValueKrw > 0 ? (krwValueKrw / totalValueKrw) * 100 : 0;
+  const usdWidth = totalValueKrw > 0 ? (usdValueKrw / totalValueKrw) * 100 : 0;
+
+  return (
+    <div className="heroCurrencyComposition" aria-label="통화별 원화 환산 자산 비율">
+      <div className="currencyCompositionSummary">
+        <span>원화 / 달러 비율</span>
+        <b>
+          원화 {formatPercent(krwRatio)} · 달러 {formatPercent(usdRatio)}
+        </b>
+      </div>
+      <div className="currencySplitBar" role="img" aria-label={`원화 ${formatPercent(krwRatio)}, 달러 ${formatPercent(usdRatio)}`}>
+        <span className="currencySplitBarKrw" style={{ width: `${krwWidth}%` }} />
+        <span className="currencySplitBarUsd" style={{ width: `${usdWidth}%` }} />
+      </div>
+      {children}
+      <dl className="heroCurrencyLegend">
+        <div>
+          <dt>
+            <i className="currencyDotKrw" />
+            원화
+          </dt>
+          <dd>{formatPercent(krwRatio)}</dd>
+          <small>{formatKrw(krwValueKrw)}</small>
+        </div>
+        <div>
+          <dt>
+            <i className="currencyDotUsd" />
+            달러
+          </dt>
+          <dd>{formatPercent(usdRatio)}</dd>
+          <small>
+            {formatUsd(breakdown.usd.valueNative)} · {formatKrw(usdValueKrw)} 환산
+          </small>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 function Metric({
   title,
   value,
@@ -5610,15 +6195,19 @@ function Metric({
   tone = "neutral",
   priority = "normal",
   selected = false,
+  expanded = false,
+  controlsId,
   onClick
 }: {
   title: string;
-  value: string;
+  value: ReactNode;
   detail?: string;
   icon: ReactNode;
-  tone?: "neutral" | "positive" | "negative" | "warning";
+  tone?: MetricTone;
   priority?: "normal" | "high";
   selected?: boolean;
+  expanded?: boolean;
+  controlsId?: string;
   onClick?: () => void;
 }) {
   const className = `metric ${tone} ${priority}${onClick ? " clickable" : ""}${selected ? " selected" : ""}`;
@@ -5633,7 +6222,7 @@ function Metric({
 
   if (onClick) {
     return (
-      <button className={className} type="button" aria-pressed={selected} onClick={onClick}>
+      <button className={className} type="button" aria-pressed={selected} aria-expanded={expanded} aria-controls={controlsId} onClick={onClick}>
         {content}
       </button>
     );
@@ -5646,12 +6235,94 @@ function Metric({
   );
 }
 
-function MetricDetailPanel({ detail, onClose }: { detail: MetricDetail; onClose: () => void }) {
+function MetricGrid({
+  className,
+  ariaLabel,
+  metrics,
+  activeMetric,
+  activeDetail,
+  detailPanelIdPrefix,
+  currencyView = null,
+  onToggle,
+  onClose
+}: {
+  className: string;
+  ariaLabel: string;
+  metrics: MetricTile[];
+  activeMetric: string | null;
+  activeDetail: MetricDetail | null;
+  detailPanelIdPrefix: string;
+  currencyView?: RealizedGainCurrencyView | null;
+  onToggle: (metricKey: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <section className={className} aria-label={ariaLabel}>
+      {metrics.map((metric) => {
+        const isSelected = Boolean(metric.detailKey && activeMetric === metric.detailKey);
+        const panelId = metric.detailKey ? `${detailPanelIdPrefix}-${metric.detailKey}` : undefined;
+        const showDetail = Boolean(isSelected && activeDetail);
+
+        return (
+          <Fragment key={metric.key}>
+            <Metric
+              title={metric.title}
+              value={metric.value}
+              detail={metric.detail}
+              icon={metric.icon}
+              tone={metric.tone}
+              priority={metric.priority}
+              selected={showDetail}
+              expanded={showDetail}
+              controlsId={showDetail ? panelId : undefined}
+              onClick={metric.detailKey && !metric.disabled ? () => onToggle(metric.detailKey as string) : undefined}
+            />
+            {showDetail && activeDetail && panelId && (
+              <div className="metricDetailInlineSlot">
+                <MetricDetailPanel id={panelId} detail={activeDetail} currencyView={currencyView} onClose={onClose} />
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+    </section>
+  );
+}
+
+function MetricDetailPanel({
+  id,
+  detail,
+  currencyView,
+  onClose
+}: {
+  id?: string;
+  detail: MetricDetail;
+  currencyView?: RealizedGainCurrencyView | null;
+  onClose: () => void;
+}) {
+  const panelRef = useRef<HTMLElement | null>(null);
+  const realizedGainCurrencyView = currencyView ?? "krw";
   const sumKrw = detail.rows.reduce((sum, row) => sum + row.amountKrw, 0);
-  const rowSections = metricDetailRowSections(detail);
+  const isRealizedDetail = detail.key === "realized";
+  const rowSections = metricDetailRowSections(detail, isRealizedDetail ? realizedGainCurrencyView : null);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+
+      const rect = panel.getBoundingClientRect();
+      const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+      if (rect.top < 76 || rect.bottom > viewportHeight - 18) {
+        panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [id, detail.key]);
 
   return (
-    <section className="metricDetailPanel" aria-label={`${detail.title} 상세 내역`}>
+    <section id={id} ref={panelRef} className="metricDetailPanel" aria-label={`${detail.title} 상세 내역`}>
       <div className="metricDetailHeader">
         <div>
           <span>{formatDisplayDate(detail.basisDate)} 기준</span>
@@ -5660,13 +6331,34 @@ function MetricDetailPanel({ detail, onClose }: { detail: MetricDetail; onClose:
         </div>
         <div>
           <b className={detail.format === "signed" ? gainClass(detail.totalKrw) : ""}>
-            {formatMetricDetailAmount(detail.totalKrw, detail.format)}
+            {metricDetailTotalText(detail, isRealizedDetail ? realizedGainCurrencyView : null)}
           </b>
           <button type="button" onClick={onClose} aria-label="상세 내역 닫기">
             <X size={16} />
           </button>
         </div>
       </div>
+
+      {detail.summaryItems && detail.summaryItems.length > 0 && (
+        <dl className="metricDetailSummary">
+          {detail.summaryItems.map((item) => (
+            <div key={`${detail.key}-${item.label}`}>
+              <dt>{item.label}</dt>
+              <dd className={item.tone === "positive" || item.tone === "negative" ? gainClass(item.toneValue ?? 0) : ""}>{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {isRealizedDetail && (
+        <div className="metricDetailCurrencyNote" aria-label="차익실현 표시 기준">
+          <small>
+            {realizedGainCurrencyView === "native"
+              ? "메인 통화별 보기 기준입니다. USD 거래는 달러 기준, 원화 거래는 원화 기준으로 표시합니다."
+              : "메인 원화 보기 기준입니다. USD 거래는 가격 차익/차손과 환차익/환차손을 함께 표시합니다."}
+          </small>
+        </div>
+      )}
 
       {detail.rows.length === 0 ? (
         <span className="emptyText">{detail.emptyText}</span>
@@ -5679,30 +6371,27 @@ function MetricDetailPanel({ detail, onClose }: { detail: MetricDetail; onClose:
                   <div className={`metricDetailSectionHeader ${section.tone}`}>
                     <span>{section.label}</span>
                     <b>
-                      {formatMetricDetailAmount(section.totalKrw, detail.format)} · {section.rows.length.toLocaleString("ko-KR")}개
+                      {metricDetailSectionTotalText(section.rows, detail, isRealizedDetail ? realizedGainCurrencyView : null)} ·{" "}
+                      {section.rows.length.toLocaleString("ko-KR")}개
                     </b>
                   </div>
                 )}
                 {section.rows.map((row) => (
-                  <div className="metricDetailItem" key={row.id}>
-                    <span>
-                      <strong>{row.label}</strong>
-                      <small>{row.meta}</small>
-                    </span>
-                    <div>
-                      <b className={metricDetailRowClass(row, detail.format)}>
-                        {formatMetricDetailAmount(row.amountKrw, detail.format)}
-                      </b>
-                      {row.rateText && <em className={metricDetailRowClass(row, detail.format)}>{row.rateText}</em>}
-                    </div>
-                  </div>
+                  <MetricDetailRowItem
+                    key={row.id}
+                    row={row}
+                    format={detail.format}
+                    currencyView={isRealizedDetail ? realizedGainCurrencyView : null}
+                  />
                 ))}
               </div>
             ))}
           </div>
           <div className="metricDetailFooter">
             <span>상세 합계</span>
-            <b className={detail.format === "signed" ? gainClass(sumKrw) : ""}>{formatMetricDetailAmount(sumKrw, detail.format)}</b>
+            <b className={detail.format === "signed" ? gainClass(sumKrw) : ""}>
+              {metricDetailTotalText(detail, isRealizedDetail ? realizedGainCurrencyView : null)}
+            </b>
           </div>
         </>
       )}
@@ -5710,15 +6399,55 @@ function MetricDetailPanel({ detail, onClose }: { detail: MetricDetail; onClose:
   );
 }
 
-function metricDetailRowSections(detail: MetricDetail) {
+function MetricDetailRowItem({
+  row,
+  format,
+  currencyView
+}: {
+  row: MetricDetailRow;
+  format: MetricDetailFormat;
+  currencyView: RealizedGainCurrencyView | null;
+}) {
+  const display = currencyView ? row.displayByCurrency?.[currencyView] : null;
+  const details = display?.details ?? row.details;
+  const amountClass = display ? gainClass(display.toneValue) : metricDetailRowClass(row, format);
+  const rateText = display?.rateText ?? row.rateText;
+
+  return (
+    <div className="metricDetailItem">
+      <span>
+        <strong>{row.label}</strong>
+        <small>{row.meta}</small>
+      </span>
+      <div>
+        <b className={amountClass}>{display?.amountText ?? formatMetricDetailAmount(row.amountKrw, format)}</b>
+        {rateText && <em className={amountClass}>{rateText}</em>}
+      </div>
+      {details && (
+        <dl className="metricDetailBreakdown">
+          {details.map((item) => (
+            <div key={`${row.id}-${currencyView ?? "default"}-${item.label}`}>
+              <dt>{item.label}</dt>
+              <dd className={item.tone === "positive" || item.tone === "negative" ? gainClass(item.toneValue ?? row.amountKrw) : ""}>
+                {item.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function metricDetailRowSections(detail: MetricDetail, currencyView: RealizedGainCurrencyView | null = null) {
   if (!detail.groupRowsByTone) {
     return [{ key: "all", label: "", tone: "neutral", rows: detail.rows, totalKrw: detail.rows.reduce((sum, row) => sum + row.amountKrw, 0) }];
   }
 
   const sections = [
-    { key: "positive", label: "수익 합계", tone: "positive", rows: detail.rows.filter((row) => row.amountKrw > 0) },
-    { key: "negative", label: "손실 합계", tone: "negative", rows: detail.rows.filter((row) => row.amountKrw < 0) },
-    { key: "neutral", label: "변동 없음", tone: "neutral", rows: detail.rows.filter((row) => row.amountKrw === 0) }
+    { key: "positive", label: "수익 합계", tone: "positive", rows: detail.rows.filter((row) => metricDetailRowToneValue(row, currencyView) > 0) },
+    { key: "negative", label: "손실 합계", tone: "negative", rows: detail.rows.filter((row) => metricDetailRowToneValue(row, currencyView) < 0) },
+    { key: "neutral", label: "변동 없음", tone: "neutral", rows: detail.rows.filter((row) => metricDetailRowToneValue(row, currencyView) === 0) }
   ];
 
   return sections
@@ -5727,6 +6456,51 @@ function metricDetailRowSections(detail: MetricDetail) {
       ...section,
       totalKrw: section.rows.reduce((sum, row) => sum + row.amountKrw, 0)
     }));
+}
+
+function metricDetailRowToneValue(row: MetricDetailRow, currencyView: RealizedGainCurrencyView | null) {
+  return currencyView === "native" ? row.displayByCurrency?.native?.toneValue ?? row.amountKrw : row.amountKrw;
+}
+
+function metricDetailTotalText(detail: MetricDetail, currencyView: RealizedGainCurrencyView | null) {
+  if (detail.key === "realized" && currencyView === "native") {
+    return formatRealizedNativeTotal(detail.rows);
+  }
+
+  return formatMetricDetailAmount(detail.totalKrw, detail.format);
+}
+
+function metricDetailSectionTotalText(rows: MetricDetailRow[], detail: MetricDetail, currencyView: RealizedGainCurrencyView | null) {
+  if (detail.key === "realized" && currencyView === "native") {
+    return formatRealizedNativeTotal(rows);
+  }
+
+  const totalKrw = rows.reduce((sum, row) => sum + row.amountKrw, 0);
+  return formatMetricDetailAmount(totalKrw, detail.format);
+}
+
+function formatRealizedNativeTotal(rows: MetricDetailRow[]) {
+  const totals = rows.reduce(
+    (acc, row) => {
+      if (row.currency === "USD") {
+        acc.usd += row.displayByCurrency?.native?.toneValue ?? 0;
+      } else {
+        acc.krw += row.amountKrw;
+      }
+      return acc;
+    },
+    { usd: 0, krw: 0 }
+  );
+
+  if (totals.usd !== 0 && totals.krw !== 0) {
+    return `USD ${formatSignedUsd(totals.usd)} · KRW ${formatSignedKrw(totals.krw)}`;
+  }
+
+  if (totals.usd !== 0) {
+    return `USD ${formatSignedUsd(totals.usd)}`;
+  }
+
+  return `KRW ${formatSignedKrw(totals.krw)}`;
 }
 
 function TradeSaveSummary({
@@ -6009,15 +6783,60 @@ function simulationIncomeInputFromForm(
   };
 }
 
-function accountInputFromForm(form: AccountForm) {
+function accountInputFromForm(form: AccountForm, cashKrw: number, cashUsd: number, cashUsdFxRateToKrw: number | null) {
   return {
     name: form.name.trim(),
     institution: form.institution.trim() || undefined,
     iconKey: form.iconKey,
+    cashKrw,
+    cashUsd,
+    cashUsdFxRateToKrw: cashUsd > 0 ? cashUsdFxRateToKrw ?? 1 : null,
     liquidityRestricted: form.liquidityRestricted,
     liquidityUnlockDate: form.liquidityRestricted ? form.liquidityUnlockDate : null,
     liquidityRestrictionReason: form.liquidityRestricted ? form.liquidityRestrictionReason.trim() || null : null
   };
+}
+
+function parseAccountCashAmount(value: string): { ok: true; value: number } | { ok: false; value: 0 } {
+  if (value.trim() === "") return { ok: true, value: 0 };
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) return { ok: false, value: 0 };
+  return { ok: true, value: amount };
+}
+
+function cashInputValue(value: number) {
+  return roundNumber(value, 4).toString();
+}
+
+function buildAccountCashSummaries(assets: AssetValuation[]) {
+  const summaries = new Map<string, AccountCashSummary>();
+
+  for (const asset of assets) {
+    if (asset.type !== "cash") continue;
+
+    const summary = summaries.get(asset.accountId) ?? { cashKrw: 0, cashUsd: 0, cashUsdFxRateToKrw: null };
+    const value = asset.currentValue ?? 0;
+    const currency = asset.currency.toUpperCase();
+
+    if (currency === "KRW") {
+      summary.cashKrw += value;
+    } else if (currency === "USD") {
+      const nextUsd = summary.cashUsd + value;
+      summary.cashUsdFxRateToKrw =
+        nextUsd > 0
+          ? (summary.cashUsd * (summary.cashUsdFxRateToKrw ?? asset.fxRateToKrw) + value * asset.fxRateToKrw) / nextUsd
+          : summary.cashUsdFxRateToKrw ?? asset.fxRateToKrw;
+      summary.cashUsd = nextUsd;
+    }
+
+    summaries.set(asset.accountId, summary);
+  }
+
+  return summaries;
+}
+
+function latestUsdFxRateFromAssets(assets: AssetValuation[]) {
+  return assets.find((asset) => asset.currency.toUpperCase() === "USD" || asset.market === "us")?.fxRateToKrw ?? null;
 }
 
 function accountIconOptionFor(iconKey: string | null | undefined) {
@@ -6870,6 +7689,22 @@ function formatKrw(value: number) {
     currency: "KRW",
     maximumFractionDigits: 0
   }).format(value);
+}
+
+function formatNullableKrw(value: number | null) {
+  return value === null ? "-" : formatKrw(Math.round(value));
+}
+
+function formatNullableUsd(value: number | null) {
+  return value === null ? "-" : formatUsd(value);
+}
+
+function formatFxRate(value: number) {
+  return `₩${value.toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`;
+}
+
+function formatNullableFxRate(value: number | null) {
+  return value === null ? "-" : formatFxRate(value);
 }
 
 function formatKrwThousands(value: number) {

@@ -85,6 +85,36 @@ describe("asset transactions", () => {
     expect(updated?.liquidityRestrictionReason).toBeNull();
   });
 
+  it("sets editable KRW and USD cash balances for accounts", async () => {
+    const account = await db.createAccount({
+      name: "Brokerage",
+      cashKrw: 1_000,
+      cashUsd: 25,
+      cashUsdFxRateToKrw: 1300
+    });
+
+    expect(await cashRows()).toEqual([
+      expect.objectContaining({ accountId: account.id, market: "domestic", currency: "KRW", currentValue: 1_000 }),
+      expect.objectContaining({ accountId: account.id, market: "us", currency: "USD", currentValue: 25 })
+    ]);
+
+    await db.updateAccount(account.id, {
+      name: "Brokerage",
+      cashKrw: 200,
+      cashUsd: 10,
+      cashUsdFxRateToKrw: 1300
+    });
+
+    const targetDate = new Date().toISOString().slice(0, 10);
+    const summary = summarizeByDate(await db.listAssets(), targetDate);
+
+    expect(await cashRows()).toEqual([
+      expect.objectContaining({ accountId: account.id, currency: "KRW", currentValue: 200 }),
+      expect.objectContaining({ accountId: account.id, currency: "USD", currentValue: 10 })
+    ]);
+    expect(summary.totalValueKrw).toBe(13_200);
+  });
+
   it("keeps the original buy transaction when an update fails", async () => {
     const account = await db.createAccount({ name: "Brokerage" });
     const buy = await db.createTransaction(buyInput(account.id, { name: "Original", ticker: "AAA" }));
@@ -233,9 +263,234 @@ describe("asset transactions", () => {
 
     await db.deleteTransaction(sell.id);
     const restored = (
-      await db.pool.query<{ quantity: number }>("SELECT quantity::float AS quantity FROM asset_items ORDER BY valuation_date ASC")
+      await db.pool.query<{ quantity: number }>("SELECT quantity::float AS quantity FROM asset_items WHERE type <> 'cash' ORDER BY valuation_date ASC")
     ).rows;
     expect(restored.map((asset) => asset.quantity)).toEqual([10, 10]);
+  });
+
+  it("adds sell proceeds to same-account cash and reverses them on delete", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const buy = await db.createTransaction(buyInput(account.id, { quantity: 10, price: 100, ticker: "AAA" }));
+
+    const sell = await db.createTransaction({
+      transactionType: "sell",
+      positionKey: buy.positionKey,
+      quantity: 4,
+      price: 150,
+      currency: "KRW",
+      fxRateToKrw: 1,
+      transactionDate: "2026-01-10"
+    });
+
+    const cashAfterSell = await cashRows();
+    expect(cashAfterSell).toEqual([
+      expect.objectContaining({
+        accountId: account.id,
+        name: "현금",
+        currency: "KRW",
+        currentValue: 600
+      })
+    ]);
+
+    await db.deleteTransaction(sell.id);
+
+    const cashAfterDelete = await cashRows();
+    expect(cashAfterDelete).toEqual([
+      expect.objectContaining({
+        currentValue: 0
+      })
+    ]);
+  });
+
+  it("adds sell proceeds to existing cash only in the sold asset account", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const otherAccount = await db.createAccount({ name: "Other Brokerage" });
+    const buy = await db.createTransaction(buyInput(account.id, { quantity: 10, price: 100, ticker: "AAA" }));
+    const otherCash = await db.createAsset(assetInput(otherAccount.id, { name: "현금", currentValue: 500 }));
+    const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 100 }));
+
+    await db.createTransaction({
+      transactionType: "sell",
+      positionKey: buy.positionKey,
+      quantity: 4,
+      price: 150,
+      currency: "KRW",
+      fxRateToKrw: 1,
+      transactionDate: "2026-01-10"
+    });
+
+    expect(await cashValue(cash.id)).toBe(700);
+    expect(await cashValue(otherCash.id)).toBe(500);
+  });
+
+  it("deducts same-account cash for buys without going negative and restores the deducted amount on delete", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const otherAccount = await db.createAccount({ name: "Other Brokerage" });
+    const otherCash = await db.createAsset(assetInput(otherAccount.id, { name: "현금", currentValue: 500 }));
+    const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 1_000 }));
+
+    const buy = await db.createTransaction(buyInput(account.id, { quantity: 15, price: 100, ticker: "AAA" }));
+
+    expect(await cashValue(cash.id)).toBe(0);
+    expect(await cashValue(otherCash.id)).toBe(500);
+    const links = (
+      await db.pool.query<{ assetId: string; amount: number }>(
+        `SELECT asset_id AS "assetId", amount::float AS amount
+         FROM asset_transaction_cash_links
+         WHERE transaction_id = $1`,
+        [buy.id]
+      )
+    ).rows;
+    expect(links).toEqual([{ assetId: cash.id, amount: 1_000 }]);
+
+    await db.deleteTransaction(buy.id);
+
+    expect(await cashValue(cash.id)).toBe(1_000);
+  });
+
+  it("deducts USD cash for US buys without touching KRW cash or going negative", async () => {
+    const account = await db.createAccount({ name: "US Brokerage" });
+    const krwCash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 1_000 }));
+    const usdCash = await db.createAsset(
+      assetInput(account.id, {
+        name: "현금",
+        market: "us",
+        currency: "USD",
+        currentValue: 250,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300
+      })
+    );
+
+    const buy = await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "KRW",
+        quantity: 3,
+        price: 100,
+        currentValue: 100,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300,
+        ticker: "AAA"
+      })
+    );
+
+    expect(buy.currency).toBe("USD");
+    expect(await cashValue(usdCash.id)).toBe(0);
+    expect(await cashValue(krwCash.id)).toBe(1_000);
+    const links = (
+      await db.pool.query<{ assetId: string; amount: number }>(
+        `SELECT asset_id AS "assetId", amount::float AS amount
+         FROM asset_transaction_cash_links
+         WHERE transaction_id = $1`,
+        [buy.id]
+      )
+    ).rows;
+    expect(links).toEqual([{ assetId: usdCash.id, amount: 250 }]);
+  });
+
+  it("adds US sell proceeds to USD cash even if the request currency is KRW", async () => {
+    const account = await db.createAccount({ name: "US Brokerage" });
+    const buy = await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "USD",
+        quantity: 10,
+        price: 100,
+        currentValue: 100,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300,
+        ticker: "AAA"
+      })
+    );
+
+    const sell = await db.createTransaction({
+      transactionType: "sell",
+      positionKey: buy.positionKey,
+      quantity: 2,
+      price: 200,
+      currency: "KRW",
+      fxRateToKrw: 1350,
+      transactionDate: "2026-01-10"
+    });
+
+    expect(sell.currency).toBe("USD");
+    expect(await cashRows()).toEqual([
+      expect.objectContaining({
+        accountId: account.id,
+        market: "us",
+        currency: "USD",
+        currentValue: 400
+      })
+    ]);
+  });
+
+  it("returns realized sell lot details for currency gain breakdowns", async () => {
+    const account = await db.createAccount({ name: "US Brokerage" });
+    const firstBuy = await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "USD",
+        quantity: 10,
+        price: 100,
+        currentValue: 100,
+        purchaseFxRateToKrw: 1200,
+        fxRateToKrw: 1200,
+        ticker: "AAA"
+      })
+    );
+    await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "USD",
+        quantity: 10,
+        price: 150,
+        currentValue: 150,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300,
+        ticker: "AAA",
+        transactionDate: "2026-01-02"
+      })
+    );
+
+    const sell = await db.createTransaction({
+      transactionType: "sell",
+      positionKey: firstBuy.positionKey,
+      quantity: 15,
+      price: 200,
+      currency: "USD",
+      fxRateToKrw: 1400,
+      transactionDate: "2026-01-10"
+    });
+
+    expect(sell.realizedGainKrw).toBe(2_025_000);
+    expect(sell.lots).toEqual([
+      expect.objectContaining({
+        quantity: 10,
+        averageCost: 100,
+        purchaseFxRateToKrw: 1200,
+        currency: "USD",
+        realizedGainKrw: 1_600_000
+      }),
+      expect.objectContaining({
+        quantity: 5,
+        averageCost: 150,
+        purchaseFxRateToKrw: 1300,
+        currency: "USD",
+        realizedGainKrw: 425_000
+      })
+    ]);
+
+    const listedSell = (await db.listTransactions()).find((transaction) => transaction.id === sell.id);
+    expect(listedSell?.lots.map((lot) => ({
+      quantity: lot.quantity,
+      averageCost: lot.averageCost,
+      purchaseFxRateToKrw: lot.purchaseFxRateToKrw,
+      realizedGainKrw: lot.realizedGainKrw
+    }))).toEqual([
+      { quantity: 10, averageCost: 100, purchaseFxRateToKrw: 1200, realizedGainKrw: 1_600_000 },
+      { quantity: 5, averageCost: 150, purchaseFxRateToKrw: 1300, realizedGainKrw: 425_000 }
+    ]);
   });
 
   it("calculates dividend income in KRW", async () => {
@@ -573,6 +828,33 @@ function assetInput(
     liquidFrom: "2026-01-01",
     ...overrides
   };
+}
+
+async function cashRows() {
+  return (
+    await db.pool.query<{ id: string; accountId: string; name: string; market: string; currency: string; currentValue: number | null }>(
+      `SELECT
+         id,
+         account_id AS "accountId",
+         name,
+         market,
+         currency,
+         current_value::float AS "currentValue"
+       FROM asset_items
+       WHERE type = 'cash'
+       ORDER BY created_at ASC`
+    )
+  ).rows;
+}
+
+async function cashValue(assetId: string) {
+  const result = await db.pool.query<{ currentValue: number | null }>(
+    `SELECT current_value::float AS "currentValue"
+     FROM asset_items
+     WHERE id = $1`,
+    [assetId]
+  );
+  return result.rows[0]?.currentValue ?? null;
 }
 
 function loadDatabaseUrl() {

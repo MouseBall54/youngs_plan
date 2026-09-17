@@ -39,6 +39,9 @@ export async function createAccount(input: {
   liquidityRestricted?: boolean;
   liquidityUnlockDate?: string | null;
   liquidityRestrictionReason?: string | null;
+  cashKrw?: number | null;
+  cashUsd?: number | null;
+  cashUsdFxRateToKrw?: number | null;
 }): Promise<Account> {
   return request("/api/accounts", {
     method: "POST",
@@ -53,6 +56,9 @@ export async function updateAccount(id: string, input: {
   liquidityRestricted?: boolean;
   liquidityUnlockDate?: string | null;
   liquidityRestrictionReason?: string | null;
+  cashKrw?: number | null;
+  cashUsd?: number | null;
+  cashUsdFxRateToKrw?: number | null;
 }): Promise<Account> {
   return request(`/api/accounts/${encodeURIComponent(id)}`, {
     method: "PUT",

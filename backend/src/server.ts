@@ -12,6 +12,7 @@ import {
   deleteSimulationIncome,
   deleteTransaction,
   getDashboardSnapshot,
+  getLatestFxRateOnOrBefore,
   listAssetQuantityHistory,
   listAssetPriceHistory,
   listAccounts,
@@ -39,7 +40,13 @@ import {
 } from "./db.js";
 import { fetchHistoricalQuotes, fetchLatestQuote, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
 import type { DashboardData } from "./types.js";
+import type { HistoricalValuationData } from "./valuation.js";
 import { buildProjectionHistory, effectiveLiquidFrom, mergeHistoryPoints, summarizeByDate, valueAssetsForDate } from "./valuation.js";
+
+async function currentFxHistoricalData(targetDate: string): Promise<HistoricalValuationData> {
+  const rate = await getLatestFxRateOnOrBefore("USD", "KRW", targetDate);
+  return { fxRates: rate ? [rate] : [] };
+}
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
@@ -57,7 +64,10 @@ const accountSchema = z.object({
   iconKey: z.string().trim().max(40).optional().nullable(),
   liquidityRestricted: z.coerce.boolean().default(false),
   liquidityUnlockDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
-  liquidityRestrictionReason: z.string().optional().nullable()
+  liquidityRestrictionReason: z.string().optional().nullable(),
+  cashKrw: z.coerce.number().nonnegative().optional().nullable(),
+  cashUsd: z.coerce.number().nonnegative().optional().nullable(),
+  cashUsdFxRateToKrw: z.coerce.number().positive().optional().nullable()
 }).superRefine((input, context) => {
   if (input.liquidityRestricted && !input.liquidityUnlockDate) {
     context.addIssue({
@@ -226,7 +236,9 @@ app.get("/api/accounts", async (_req, res, next) => {
 app.post("/api/accounts", async (req, res, next) => {
   try {
     const input = accountSchema.parse(req.body);
-    res.status(201).json(await createAccount(input));
+    const account = await createAccount(input);
+    invalidateHistoryCache();
+    res.status(201).json(account);
   } catch (error) {
     next(error);
   }
@@ -240,6 +252,7 @@ app.put("/api/accounts/:id", async (req, res, next) => {
       res.status(404).json({ message: "Account not found" });
       return;
     }
+    invalidateHistoryCache();
     res.json(account);
   } catch (error) {
     next(error);
@@ -253,6 +266,7 @@ app.delete("/api/accounts/:id", async (req, res, next) => {
       res.status(404).json({ message: "Account not found" });
       return;
     }
+    invalidateHistoryCache();
     res.status(204).send();
   } catch (error) {
     next(error);
@@ -262,9 +276,9 @@ app.delete("/api/accounts/:id", async (req, res, next) => {
 app.get("/api/assets", async (req, res, next) => {
   try {
     const targetDate = String(req.query.date ?? today());
-    await processMaturedBonds(maturityProcessDate(targetDate));
+    await runMaturityCheck(targetDate);
     const assets = await listAssets();
-    res.json(valueAssetsForDate(assets, targetDate));
+    res.json(valueAssetsForDate(assets, targetDate, await currentFxHistoricalData(targetDate)));
   } catch (error) {
     next(error);
   }
@@ -273,8 +287,8 @@ app.get("/api/assets", async (req, res, next) => {
 app.get("/api/positions", async (req, res, next) => {
   try {
     const targetDate = String(req.query.date ?? today());
-    await processMaturedBonds(maturityProcessDate(targetDate));
-    res.json(await listPositions(targetDate));
+    await runMaturityCheck(targetDate);
+    res.json(await listPositions(targetDate, await currentFxHistoricalData(targetDate)));
   } catch (error) {
     next(error);
   }
@@ -283,7 +297,9 @@ app.get("/api/positions", async (req, res, next) => {
 app.post("/api/assets", async (req, res, next) => {
   try {
     const input = assetSchema.parse(req.body);
-    res.status(201).json(await createAsset(input));
+    const asset = await createAsset(input);
+    invalidateHistoryCache();
+    res.status(201).json(asset);
   } catch (error) {
     next(error);
   }
@@ -297,6 +313,7 @@ app.put("/api/assets/:id", async (req, res, next) => {
       res.status(404).json({ message: "Asset not found" });
       return;
     }
+    invalidateHistoryCache();
     res.json(asset);
   } catch (error) {
     next(error);
@@ -310,6 +327,7 @@ app.delete("/api/assets/:id", async (req, res, next) => {
       res.status(404).json({ message: "Asset not found" });
       return;
     }
+    invalidateHistoryCache();
     res.status(204).send();
   } catch (error) {
     next(error);
@@ -318,7 +336,7 @@ app.delete("/api/assets/:id", async (req, res, next) => {
 
 app.get("/api/transactions", async (_req, res, next) => {
   try {
-    await processMaturedBonds(today());
+    await runMaturityCheck(today());
     res.json(await listTransactions());
   } catch (error) {
     next(error);
@@ -328,7 +346,9 @@ app.get("/api/transactions", async (_req, res, next) => {
 app.post("/api/transactions", async (req, res, next) => {
   try {
     const input = transactionSchema.parse(req.body);
-    res.status(201).json(await createTransaction(input));
+    const transaction = await createTransaction(input);
+    invalidateHistoryCache();
+    res.status(201).json(transaction);
   } catch (error) {
     next(error);
   }
@@ -342,6 +362,7 @@ app.put("/api/transactions/:id", async (req, res, next) => {
       res.status(404).json({ message: "Transaction not found" });
       return;
     }
+    invalidateHistoryCache();
     res.json(transaction);
   } catch (error) {
     next(error);
@@ -355,6 +376,7 @@ app.delete("/api/transactions/:id", async (req, res, next) => {
       res.status(404).json({ message: "Transaction not found" });
       return;
     }
+    invalidateHistoryCache();
     res.status(204).send();
   } catch (error) {
     next(error);
@@ -408,10 +430,10 @@ app.delete("/api/simulation/incomes/:id", async (req, res, next) => {
 app.get("/api/summary", async (req, res, next) => {
   try {
     const targetDate = String(req.query.date ?? today());
-    await processMaturedBonds(maturityProcessDate(targetDate));
+    await runMaturityCheck(targetDate);
     const assets = await listAssets();
     const income = await transactionTotalsUntil(targetDate);
-    res.json(summarizeByDate(assets, targetDate, income));
+    res.json(summarizeByDate(assets, targetDate, income, await currentFxHistoricalData(targetDate)));
   } catch (error) {
     next(error);
   }
@@ -431,13 +453,24 @@ app.post("/api/prices/refresh", async (_req, res, next) => {
   try {
     const assets = await listTickerAssets();
     const results = [];
+    const needsUsdRate = assets.some((asset) => asset.currency === "USD" || asset.market === "us");
+    const liveUsdRate = needsUsdRate ? await fetchUsdKrwRate() : null;
+    if (liveUsdRate) {
+      await upsertFxRateHistory({
+        baseCurrency: "USD",
+        quoteCurrency: "KRW",
+        rateDate: liveUsdRate.date,
+        rate: liveUsdRate.rate,
+        source: "yahoo"
+      });
+    }
 
     for (const asset of assets) {
       try {
         const quote = await fetchLatestQuote(asset);
         const fxRate =
           asset.currency === "USD" || asset.market === "us"
-            ? await fetchUsdKrwRate()
+            ? liveUsdRate!
             : { rate: asset.fxRateToKrw, date: quote.date };
         const purchaseFxRate =
           asset.currency === "USD" || asset.market === "us"
@@ -474,6 +507,7 @@ app.post("/api/prices/refresh", async (_req, res, next) => {
     }
 
     if (results.some((result) => result.ok)) {
+      invalidateHistoryCache();
       await saveDashboardDataSnapshot(await buildDashboardData(today()));
     }
 
@@ -547,6 +581,10 @@ app.post("/api/prices/history/refresh", async (req, res, next) => {
       }
     }
 
+    if (results.some((result) => result.ok) || fxResult?.ok) {
+      invalidateHistoryCache();
+    }
+
     res.json({ updatedAt: new Date().toISOString(), startDate: input.startDate, endDate: input.endDate, results, fxResult });
   } catch (error) {
     next(error);
@@ -591,13 +629,33 @@ app.listen(port, () => {
   console.log(`Backend listening on http://localhost:${port}`);
 });
 
+// The "all" range history computation (up to 1826 days x assets) is the dominant cost of a
+// dashboard load. Its inputs only change when accounts/assets/transactions/prices are actually
+// written, so we memoize it in-process and invalidate on writes rather than recomputing on every
+// read (page load, tab switch, date navigation).
+let historyDataVersion = 0;
+const historyResultCache = new Map<string, { version: number; result: Awaited<ReturnType<typeof computeHistoryResponse>> }>();
+
+function invalidateHistoryCache() {
+  historyDataVersion += 1;
+  historyResultCache.clear();
+}
+
+async function runMaturityCheck(targetDate: string) {
+  const matured = await processMaturedBonds(maturityProcessDate(targetDate));
+  if (matured.length > 0) {
+    invalidateHistoryCache();
+  }
+}
+
 async function buildDashboardData(targetDate: string): Promise<DashboardData> {
-  await processMaturedBonds(maturityProcessDate(targetDate));
+  await runMaturityCheck(targetDate);
+  const fxData = await currentFxHistoricalData(targetDate);
   const [accounts, assets, income, positions, history, transactions] = await Promise.all([
     listAccounts(),
     listAssets(),
     transactionTotalsUntil(targetDate),
-    listPositions(targetDate),
+    listPositions(targetDate, fxData),
     buildHistoryResponse(targetDate, "all", { processMaturity: false }),
     listTransactions()
   ]);
@@ -605,7 +663,7 @@ async function buildDashboardData(targetDate: string): Promise<DashboardData> {
   return {
     date: targetDate,
     accounts,
-    summary: summarizeByDate(assets, targetDate, income),
+    summary: summarizeByDate(assets, targetDate, income, fxData),
     positions,
     history: history.points,
     transactions,
@@ -636,9 +694,21 @@ async function buildHistoryResponse(
   options: { processMaturity?: boolean } = {}
 ) {
   if (options.processMaturity !== false) {
-    await processMaturedBonds(maturityProcessDate(targetDate));
+    await runMaturityCheck(targetDate);
   }
 
+  const cacheKey = `${range}:${targetDate}`;
+  const cached = historyResultCache.get(cacheKey);
+  if (cached && cached.version === historyDataVersion) {
+    return cached.result;
+  }
+
+  const result = await computeHistoryResponse(targetDate, range);
+  historyResultCache.set(cacheKey, { version: historyDataVersion, result });
+  return result;
+}
+
+async function computeHistoryResponse(targetDate: string, range: z.infer<typeof historyRangeSchema>) {
   const currentAssets = await listAssets();
   const preliminaryWindow = historyWindow(currentAssets, targetDate, range);
   const assets = await listAssetsForHistory(preliminaryWindow.endDate);
