@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS asset_accounts (
   liquidity_restricted boolean NOT NULL DEFAULT false,
   liquidity_unlock_date date,
   liquidity_restriction_reason text,
+  archived_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -13,7 +14,8 @@ ALTER TABLE asset_accounts
   ADD COLUMN IF NOT EXISTS icon_key text NOT NULL DEFAULT 'bank',
   ADD COLUMN IF NOT EXISTS liquidity_restricted boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS liquidity_unlock_date date,
-  ADD COLUMN IF NOT EXISTS liquidity_restriction_reason text;
+  ADD COLUMN IF NOT EXISTS liquidity_restriction_reason text,
+  ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS asset_items (
   id text PRIMARY KEY,

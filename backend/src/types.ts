@@ -13,6 +13,7 @@ export type Account = {
   liquidityRestricted: boolean;
   liquidityUnlockDate: string | null;
   liquidityRestrictionReason: string | null;
+  archivedAt: string | null;
   createdAt: string;
 };
 

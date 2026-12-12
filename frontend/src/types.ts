@@ -13,6 +13,7 @@ export type Account = {
   liquidityRestricted: boolean;
   liquidityUnlockDate: string | null;
   liquidityRestrictionReason: string | null;
+  archivedAt: string | null;
   createdAt: string;
 };
 
@@ -171,25 +172,6 @@ export type PriceRefreshResponse = {
     fxRateToKrw?: number;
     message?: string;
   }>;
-};
-
-export type PriceHistoryRefreshResponse = {
-  updatedAt: string;
-  startDate: string;
-  endDate: string;
-  results: Array<{
-    ticker: string | null;
-    market: AssetMarket;
-    ok: boolean;
-    count: number;
-    source?: PriceSource;
-    message?: string;
-  }>;
-  fxResult: {
-    ok: boolean;
-    count: number;
-    message?: string;
-  } | null;
 };
 
 export type TickerSearchResult = {

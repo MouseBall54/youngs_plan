@@ -1,18 +1,18 @@
-import { Fragment, FormEvent, KeyboardEvent, memo, PointerEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, Fragment, FormEvent, KeyboardEvent, memo, PointerEvent, ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { AriaAttributes, ReactElement } from "react";
 import {
   Activity,
+  Archive,
   AlertTriangle,
   Banknote,
   BarChart3,
   BriefcaseBusiness,
   Building2,
-  CalendarDays,
   ChartNoAxesCombined,
   CircleDollarSign,
   CreditCard,
   Globe2,
   Landmark,
-  Layers,
   LineChart,
   LockKeyhole,
   Pencil,
@@ -42,9 +42,9 @@ import {
   fetchDashboardSnapshot,
   fetchSimulationIncomes,
   fetchUsdKrwRate,
-  refreshPriceHistory,
   refreshPrices,
   searchTickers,
+  setAccountArchived,
   updateAccount,
   updateAsset,
   updateSimulationIncome,
@@ -60,7 +60,7 @@ import {
   originalFxRate,
   purchaseFxRateForLot
 } from "./assetFormState";
-import type { OriginalFx } from "./assetFormState";
+import type { FieldErrors, OriginalFx } from "./assetFormState";
 import { timelineChartYAxisTicks } from "./chartScale";
 import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
 import { groupedDividendIncomeRows, groupedUnrealizedGainRows, realizedGainDetailRows } from "./metricDetailGroups";
@@ -272,7 +272,6 @@ type DashboardIncomePeriodRow = {
 type DashboardLoadOptions = {
   refreshLatest?: boolean;
   allowCachedData?: boolean;
-  showFeedback?: boolean;
 };
 
 type DashboardStorageEnvelope = {
@@ -399,11 +398,6 @@ const simulationRangeLabels: Record<SimulationRange, string> = {
   "3y": "3년",
   custom: "직접"
 };
-const realizedGainCurrencyViewLabels: Record<RealizedGainCurrencyView, string> = {
-  native: "통화별 보기",
-  krw: "원화 보기"
-};
-
 const emptyMonthlyIncomeForm = (): SimulationIncomeForm => ({
   accountId: "",
   name: "",
@@ -457,13 +451,11 @@ export function App() {
   const [isHistoryUpdating, setIsHistoryUpdating] = useState(() => !initialDashboard);
   const [status, setStatus] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [dashboardSyncedAt, setDashboardSyncedAt] = useState<string | null>(() => initialDashboard?.syncedAt ?? null);
-  const [isUsingSnapshot, setIsUsingSnapshot] = useState(() => Boolean(initialDashboard));
-  const [isRefreshingDashboard, setIsRefreshingDashboard] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [isSavingAccount, setIsSavingAccount] = useState(false);
   const [isSavingAsset, setIsSavingAsset] = useState(false);
-  const [isRefreshingPrices, setIsRefreshingPrices] = useState(false);
-  const [isRefreshingHistoryPrices, setIsRefreshingHistoryPrices] = useState(false);
   const [isSearchingTickers, setIsSearchingTickers] = useState(false);
   const [isLoadingFx, setIsLoadingFx] = useState(false);
   const [transactionMode, setTransactionMode] = useState<TransactionMode>("buy");
@@ -507,7 +499,24 @@ export function App() {
   const fullHistoryDateRef = useRef(initialDashboard?.date ?? today);
   const isFullHistoryLoadedRef = useRef(Boolean(initialDashboard));
   const historyRequestIdRef = useRef(0);
-  const isPriceRefreshInFlightRef = useRef(false);
+  const lastPriceAt = useMemo(
+    () => currentAssets.reduce<string | null>((latest, asset) => (asset.ticker && (asset.lastPriceAt ?? "") > (latest ?? "") ? asset.lastPriceAt : latest), null),
+    [currentAssets]
+  );
+  const isRefreshInFlightRef = useRef(false);
+  const hasCheckedPriceAgeRef = useRef(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (Object.keys(fieldErrors).length === 0) return;
+    const target = document.querySelector<HTMLElement>('[aria-invalid="true"], .formError');
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+  }, [fieldErrors]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -549,7 +558,7 @@ export function App() {
   }
 
   async function load(preferredAccountId?: string, options: DashboardLoadOptions = {}) {
-    const { refreshLatest = false, allowCachedData = true, showFeedback = false } = options;
+    const { refreshLatest = false, allowCachedData = true } = options;
     const requestedDate = targetDate;
     const requestedRange = range;
     const requestedHistoryKey = historyCacheKey(requestedDate, requestedRange);
@@ -559,22 +568,9 @@ export function App() {
     let retainedDataAvailable = summary !== null;
     let requestedDataApplied = false;
     let savedDataIsCurrent = false;
-    let latestRequested = false;
 
     try {
-      setStatus(
-        isShowingDifferentDateBeforeLoad
-          ? `${formatDisplayDate(requestedDate)} 데이터를 불러오는 중입니다. 현재 화면은 ${formatDisplayDate(
-              displayedDateBeforeLoad ?? requestedDate
-            )} 저장 데이터입니다.`
-          : ""
-      );
-      if (showFeedback) {
-        setFeedback("데이터 새로고침 중입니다.");
-      }
-      if (refreshLatest) {
-        setIsRefreshingDashboard(true);
-      }
+      setStatus("");
       setIsHistoryUpdating(true);
       if (!retainedDataAvailable || fullHistoryDateRef.current !== requestedDate) {
         historyCacheRef.current.clear();
@@ -614,7 +610,6 @@ export function App() {
         return;
       }
 
-      latestRequested = true;
       if (!retainedDataAvailable) {
         setStatus("저장된 데이터가 없어 최신 데이터를 불러오는 중입니다.");
       }
@@ -622,9 +617,6 @@ export function App() {
       const latestApplied = applyDashboardData(latestData, preferredAccountId, requestedDate, requestId);
       if (latestApplied) {
         setStatus("");
-        if (showFeedback) {
-          setFeedback("데이터 새로고침 완료");
-        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "데이터를 불러오지 못했습니다.";
@@ -640,9 +632,6 @@ export function App() {
     } finally {
       if (historyRequestIdRef.current === requestId && activeHistoryKeyRef.current.startsWith(`${requestedDate}:`)) {
         setIsHistoryUpdating(false);
-      }
-      if ((latestRequested || refreshLatest) && historyRequestIdRef.current === requestId) {
-        setIsRefreshingDashboard(false);
       }
     }
   }
@@ -665,8 +654,6 @@ export function App() {
     setHistory(historyForRange(data.date, activeRange, data.history));
     setComparisonHistory(data.history);
     setTransactions(data.transactions);
-    setDashboardSyncedAt(data.syncedAt);
-    setIsUsingSnapshot(data.isSnapshot);
     setAssetForm((current) => ({
       ...current,
       accountId: preferredAccountId ?? current.accountId
@@ -678,6 +665,37 @@ export function App() {
   useEffect(() => {
     void load();
   }, [targetDate]);
+
+  // A refresh outlives the render that started it, so it must reload whatever date is selected by then.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  async function refreshAll() {
+    if (isRefreshInFlightRef.current) return;
+    isRefreshInFlightRef.current = true;
+    setIsRefreshing(true);
+    let failure = "";
+    try {
+      if (currentAssets.some((asset) => asset.ticker)) {
+        const failedText = summarizePriceRefreshFailures((await refreshPrices()).results);
+        if (failedText) failure = `시세를 가져오지 못한 종목이 있습니다${failedText}. 마지막으로 받은 시세를 표시합니다.`;
+      }
+    } catch (error) {
+      failure = error instanceof Error ? error.message : "시세를 가져오지 못했습니다.";
+    }
+    await loadRef.current(undefined, { refreshLatest: true, allowCachedData: false });
+    if (failure) setStatus(failure);
+    isRefreshInFlightRef.current = false;
+    setNow(Date.now());
+    setIsRefreshing(false);
+  }
+
+  // Opening the app with old prices refreshes them once, without asking.
+  useEffect(() => {
+    if (hasCheckedPriceAgeRef.current || isHistoryUpdating || !summary) return;
+    hasCheckedPriceAgeRef.current = true;
+    if (lastPriceAt && Date.now() - Date.parse(lastPriceAt) > 30 * 60_000) void refreshAll();
+  });
 
   function historyForRange(date: string, nextRange: string, sourceHistory: HistoryPoint[]) {
     const key = historyCacheKey(date, nextRange);
@@ -707,6 +725,7 @@ export function App() {
   }
 
   function changeTargetDate(nextDate: string) {
+    if (!nextDate) return;
     activeHistoryKeyRef.current = historyCacheKey(nextDate, range);
     setIsHistoryUpdating(true);
     setTargetDate(nextDate);
@@ -801,7 +820,6 @@ export function App() {
     };
   }, [assetForm.positionKey, assetForm.market, assetForm.currency, assetForm.valuationDate, tab, transactionMode, editingTransactionId]);
 
-  const tickerAssets = useMemo(() => summary?.assets.filter((asset) => asset.ticker) ?? [], [summary]);
   const displayedAssets = useMemo(() => aggregateAssetRows(summary?.assets ?? []), [summary]);
   const filteredAssets = useMemo(
     () => filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, assetTypeFilter),
@@ -822,7 +840,7 @@ export function App() {
   const problemAssets = useMemo(() => displayedAssets.filter((asset) => asset.lastPriceError), [displayedAssets]);
   const liquidityRatio = summary?.liquidRatio ?? 0;
   const lockedRatio = Math.max(0, 100 - liquidityRatio);
-  const restrictedAccountCount = accounts.filter((account) => account.liquidityRestricted).length;
+  const restrictedAccountCount = accounts.filter((account) => !account.archivedAt && account.liquidityRestricted).length;
   const linkedAccountCount = accounts.filter((account) => (accountAssetCounts.get(account.id) ?? 0) > 0).length;
   const simulationResult = useMemo(
     () => buildSimulation(currentAssets, simulationIncomes, accounts, today, simulationEndDate),
@@ -866,7 +884,7 @@ export function App() {
     {
       key: "total-income",
       detailKey: "total-income",
-      title: "총수익",
+      title: "누적 손익",
       value: compactSignedKrw(summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0),
       detail: overviewTotalIncomeDetail(summary),
       icon: <LineChart />,
@@ -878,9 +896,12 @@ export function App() {
   const overviewSecondaryMetrics: MetricTile[] = [
     {
       key: "total-cost",
+      detailKey: "total-cost",
       title: "원금",
       value: compactKrw(summary?.totalCostKrw ?? 0),
-      icon: <WalletCards />
+      detail: "지금 보유한 자산의 매수 원가",
+      icon: <WalletCards />,
+      disabled: !summary
     },
     {
       key: "unrealized",
@@ -895,7 +916,7 @@ export function App() {
     {
       key: "realized",
       detailKey: "realized",
-      title: "차익실현",
+      title: "실현손익",
       value: overviewRealizedDisplay.value,
       detail: overviewRealizedDisplay.detail,
       icon: <Banknote />,
@@ -912,8 +933,13 @@ export function App() {
       disabled: !summary
     }
   ];
-  const displayedDashboardDate = summary?.date ?? null;
-  const isShowingDifferentDate = displayedDashboardDate !== null && displayedDashboardDate !== targetDate;
+  const editingAssetPurchases = editingAssetId
+    ? transactions.filter((item) => item.transactionType === "buy" && item.assetId !== null && editingAssetLotIds.includes(item.assetId))
+    : [];
+  const isDateTab = tab === "overview" || tab === "insights" || tab === "assets";
+  const isRefreshBusy = isRefreshing || isHistoryUpdating;
+  const openAccounts = accounts.filter((account) => !account.archivedAt);
+  const archivedAccounts = accounts.filter((account) => account.archivedAt);
 
   useEffect(() => {
     writeSimulationStorage({
@@ -927,11 +953,39 @@ export function App() {
     void loadSimulationIncomes();
   }, []);
 
+  useEffect(() => {
+    setFieldErrors({});
+  }, [tab, isTradePanelOpen, transactionMode, editingAssetId, editingTransactionId, editingAccountId, editingSimulationIncomeId]);
+
+  function changeAccountForm(form: AccountForm) {
+    setAccountForm(form);
+    setFieldErrors({});
+  }
+
+  async function archiveAccount(account: Account, archived: boolean) {
+    try {
+      setStatus("");
+      await setAccountArchived(account.id, archived);
+      if (editingAccountId === account.id) resetAccountForm();
+      setFeedback(archived ? `계좌 "${account.name}" 보관 완료. 거래 기록과 손익은 그대로 남습니다.` : `계좌 "${account.name}" 보관 해제 완료`);
+      await load(undefined, { refreshLatest: true, allowCachedData: false });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "계좌를 보관하지 못했습니다.");
+    }
+  }
+
   async function submitAccount(event: FormEvent) {
     event.preventDefault();
-    if (!accountForm.name.trim()) {
-      setFeedback("");
-      setStatus("계좌명을 입력해 주세요.");
+    const errors: FieldErrors = {};
+    if (!accountForm.name.trim()) errors.accountName = "계좌명을 입력해 주세요.";
+    const cashKrw = parseAccountCashAmount(accountForm.cashKrw);
+    if (!cashKrw.ok) errors.cashKrw = "0 이상의 숫자로 입력해 주세요.";
+    const cashUsd = parseAccountCashAmount(accountForm.cashUsd);
+    if (!cashUsd.ok) errors.cashUsd = "0 이상의 숫자로 입력해 주세요.";
+    if (accountForm.liquidityRestricted && !accountForm.liquidityUnlockDate) errors.accountUnlockDate = "해지 가능일을 입력해 주세요.";
+    setFieldErrors(errors);
+    setFeedback("");
+    if (!cashKrw.ok || !cashUsd.ok || Object.keys(errors).length > 0) {
       return;
     }
     if (accountForm.liquidityRestricted && !accountForm.liquidityUnlockDate) {
@@ -939,19 +993,6 @@ export function App() {
       setStatus("현금화 제한 계좌는 해지 가능일을 입력해 주세요.");
       return;
     }
-    const cashKrw = parseAccountCashAmount(accountForm.cashKrw);
-    if (!cashKrw.ok) {
-      setFeedback("");
-      setStatus("원화 현금은 0 이상의 숫자로 입력해 주세요.");
-      return;
-    }
-    const cashUsd = parseAccountCashAmount(accountForm.cashUsd);
-    if (!cashUsd.ok) {
-      setFeedback("");
-      setStatus("달러 현금은 0 이상의 숫자로 입력해 주세요.");
-      return;
-    }
-
     try {
       setFeedback("");
       setStatus("");
@@ -972,7 +1013,7 @@ export function App() {
       setFeedback(`계좌 "${account.name}" ${editingAccountId ? "수정" : "등록"} 완료`);
       await load(account.id, { refreshLatest: true, allowCachedData: false });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "계좌를 저장하지 못했습니다.");
+      setFieldErrors({ accountForm: error instanceof Error ? error.message : "계좌를 저장하지 못했습니다." });
     } finally {
       setIsSavingAccount(false);
     }
@@ -980,23 +1021,11 @@ export function App() {
 
   async function submitAsset(event: FormEvent) {
     event.preventDefault();
-    const targetMessage = targetSelectionMessage(transactionMode, assetForm);
-    if (targetMessage) {
-      setFeedback("");
-      setStatus(targetMessage);
-      return;
-    }
-    const { form: numericForm, error: numberError } = numericAssetForm(transactionMode, assetForm);
-    if (numberError) {
-      setFeedback("");
-      setStatus(numberError);
-      return;
-    }
-    if (isLoadingFx || isUsdRateMissing(transactionMode, numericForm)) {
-      setFeedback("");
-      setStatus(isLoadingFx ? "환율을 조회하고 있습니다. 잠시 후 다시 저장해 주세요." : "달러 거래의 환율을 입력해 주세요.");
-      return;
-    }
+    const { form: numericForm, errors } = checkAssetForm(transactionMode, assetForm, editingAssetPurchases.length > 0);
+    if (isLoadingFx) errors.assetForm = "환율을 조회하고 있습니다. 잠시 후 다시 저장해 주세요.";
+    setFieldErrors(errors);
+    setFeedback("");
+    if (Object.keys(errors).length > 0) return;
 
     try {
       setFeedback("");
@@ -1031,17 +1060,22 @@ export function App() {
       setEditingAssetLotIds([]);
       setEditingTransactionId(null);
       setIsTradePanelOpen(false);
-      setFeedback(`${transactionLabels[transactionMode]} ${editingAssetId || editingTransactionId ? "수정" : "등록"} 완료`);
+      setFeedback(editingAssetId ? "자산 정보 수정 완료" : `${transactionLabels[transactionMode]} ${editingTransactionId ? "기록 수정" : "등록"} 완료`);
       await load(undefined, { refreshLatest: true, allowCachedData: false });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "자산을 저장하지 못했습니다.");
+      setFieldErrors({ assetForm: error instanceof Error ? error.message : "자산을 저장하지 못했습니다." });
     } finally {
       setIsSavingAsset(false);
     }
   }
 
   async function removeAsset(asset: AssetValuation) {
-    if (!window.confirm(`"${asset.name}" 자산을 삭제할까요?`)) return;
+    const purchases = transactions.filter((item) => item.transactionType === "buy" && item.assetId === asset.id);
+    const details = [
+      purchases.length > 0 ? "매수 기록도 함께 삭제됩니다." : "",
+      purchases.some((item) => item.affectsCash) ? "매수에 쓴 현금은 계좌로 돌아갑니다." : ""
+    ].filter(Boolean);
+    if (!window.confirm([`"${asset.name}" 자산을 삭제할까요?`, ...details].join("\n"))) return;
     try {
       setStatus("");
       await deleteAsset(asset.id);
@@ -1053,7 +1087,15 @@ export function App() {
   }
 
   async function removeAccount(account: Account) {
-    if (!window.confirm(`"${account.name}" 계좌와 연결된 자산을 모두 삭제할까요?`)) return;
+    const accountTransactions = transactions.filter((item) => item.accountId === account.id);
+    const incomeKrw = accountTransactions.reduce((sum, item) => sum + item.realizedGainKrw + item.dividendIncomeKrw, 0);
+    const assetCount = currentAssets.filter((item) => item.accountId === account.id).length;
+    const message = [
+      `"${account.name}" 계좌를 완전히 삭제할까요? 되돌릴 수 없습니다.`,
+      `함께 삭제: 보유 자산 ${assetCount.toLocaleString("ko-KR")}개, 거래 기록 ${accountTransactions.length.toLocaleString("ko-KR")}건, 실현손익·배당 ${formatSignedKrw(incomeKrw)}`,
+      "기록을 남기려면 취소하고 보관을 사용하세요."
+    ].join("\n");
+    if (!window.confirm(message)) return;
     try {
       setStatus("");
       await deleteAccount(account.id);
@@ -1065,79 +1107,6 @@ export function App() {
       await load(undefined, { refreshLatest: true, allowCachedData: false });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "계좌를 삭제하지 못했습니다.");
-    }
-  }
-
-  async function updateTickerPrices() {
-    await refreshCurrentPrices({
-      requestedDate: targetDate,
-      requestId: historyRequestIdRef.current,
-      silent: false
-    });
-  }
-
-  async function refreshCurrentPrices({
-    requestedDate,
-    requestId,
-    preferredAccountId,
-    silent
-  }: {
-    requestedDate: string;
-    requestId: number;
-    preferredAccountId?: string;
-    silent: boolean;
-  }) {
-    if (isPriceRefreshInFlightRef.current) {
-      return;
-    }
-
-    isPriceRefreshInFlightRef.current = true;
-    try {
-      setStatus("");
-      if (!silent) {
-        setFeedback("현재가 갱신 중입니다.");
-      }
-      setIsRefreshingPrices(true);
-      const result = await refreshPrices();
-      const successCount = result.results.filter((item) => item.ok).length;
-      const failCount = result.results.length - successCount;
-      const failedText = summarizePriceRefreshFailures(result.results);
-      if (!silent) {
-        setFeedback(`현재가 갱신 완료: 성공 ${successCount}개${failCount ? `, 실패 ${failCount}개${failedText}` : ""}`);
-      }
-      if (successCount > 0) {
-        const refreshedDashboard = await fetchDashboard(requestedDate);
-        applyDashboardData(refreshedDashboard, preferredAccountId, requestedDate, requestId);
-      }
-    } catch (error) {
-      if (!silent) {
-        setStatus(error instanceof Error ? error.message : "현재가를 갱신하지 못했습니다.");
-        return;
-      }
-      throw error;
-    } finally {
-      isPriceRefreshInFlightRef.current = false;
-      setIsRefreshingPrices(false);
-    }
-  }
-
-  async function updateHistoricalPrices() {
-    const startDate = history[0]?.date ?? shiftDate(targetDate, -364);
-    try {
-      setStatus("");
-      setFeedback(`과거 일별 시세 저장 중입니다. (${startDate} ~ ${targetDate})`);
-      setIsRefreshingHistoryPrices(true);
-      const result = await refreshPriceHistory(startDate, targetDate);
-      const successCount = result.results.filter((item) => item.ok).length;
-      const failCount = result.results.length - successCount + (result.fxResult && !result.fxResult.ok ? 1 : 0);
-      const savedCount = result.results.reduce((sum, item) => sum + item.count, 0) + (result.fxResult?.count ?? 0);
-      const failedText = summarizePriceHistoryFailures(result.results, result.fxResult);
-      setFeedback(`과거 일별 시세 저장 완료: ${savedCount}건${failCount ? `, 실패 ${failCount}개${failedText}` : ""}`);
-      await load(undefined, { refreshLatest: true, allowCachedData: false });
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "과거 일별 시세를 저장하지 못했습니다.");
-    } finally {
-      setIsRefreshingHistoryPrices(false);
     }
   }
 
@@ -1356,39 +1325,18 @@ export function App() {
     const editingIncome = editingSimulationIncomeId
       ? simulationIncomes.find((income) => income.id === editingSimulationIncomeId) ?? null
       : null;
-    const amountKrw = Number(form.amount);
-
-    if (!form.name.trim()) {
-      setStatus("예상 수입 이름을 입력해 주세요.");
-      return;
+    const { form: numericForm, errors: amountErrors } = normalizeNumberFields({ amount: form.amount }, { amount: "금액" });
+    const amountKrw = Number(numericForm.amount);
+    const errors: FieldErrors = {};
+    if (!form.name.trim()) errors[`${type}Name`] = "이름을 입력해 주세요.";
+    if (amountErrors.amount || amountKrw <= 0) errors[`${type}Amount`] = amountErrors.amount ?? "0원보다 큰 금액을 입력해 주세요.";
+    if (!form.startDate) errors[`${type}StartDate`] = type === "monthly" ? "시작일을 입력해 주세요." : "입금 예정일을 입력해 주세요.";
+    if (type === "monthly" && !form.repeatsIndefinitely && (!form.endDate || form.endDate < form.startDate)) {
+      errors.monthlyEndDate = form.endDate ? "종료일은 시작일 이후여야 합니다." : "종료일을 입력하거나 계속 반복을 켜 주세요.";
     }
-
-    if (!Number.isFinite(amountKrw) || amountKrw <= 0) {
-      setStatus("예상 수입 금액을 0원보다 크게 입력해 주세요.");
-      return;
-    }
-
-    if (!form.startDate) {
-      setStatus(type === "monthly" ? "월 수입 시작일을 입력해 주세요." : "입금 예정일을 입력해 주세요.");
-      return;
-    }
-
-    if (type === "monthly" && !form.repeatsIndefinitely) {
-      if (!form.endDate) {
-        setStatus("월 수입 종료일을 입력하거나 계속 반복을 켜 주세요.");
-        return;
-      }
-
-      if (form.endDate < form.startDate) {
-        setStatus("월 수입 종료일은 시작일 이후여야 합니다.");
-        return;
-      }
-    }
-
-    if (form.availability === "unlock_date" && !form.unlockDate) {
-      setStatus("제한 해제일을 입력해 주세요.");
-      return;
-    }
+    if (form.availability === "unlock_date" && !form.unlockDate) errors[`${type}UnlockDate`] = "해제일을 입력해 주세요.";
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
 
     setStatus("");
     setFeedback("");
@@ -1410,7 +1358,7 @@ export function App() {
       setEditingSimulationIncomeId(null);
       setFeedback(editingIncome ? "시뮬레이션 수입 수정 완료" : "시뮬레이션 수입 추가 완료");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "시뮬레이션 수입을 저장하지 못했습니다.");
+      setFieldErrors({ simulationForm: error instanceof Error ? error.message : "예상 수입을 저장하지 못했습니다." });
     }
   }
 
@@ -1457,91 +1405,53 @@ export function App() {
 
   return (
     <main className="appShell">
-      <header className="appHeader">
+      <header className={isDateTab ? "appHeader hasControls" : "appHeader"}>
         <div className="appHeaderBrand">
           <span className="brandMark" aria-hidden="true">
             <Activity size={18} />
           </span>
-          <div>
-            <p className="eyebrow">Young's Plan</p>
-            <h1>자산 대시보드</h1>
-          </div>
+          <h1>자산 대시보드</h1>
         </div>
         <div className="appHeaderActions">
-          <span className="liveBadge">LIVE</span>
+          {isDateTab && (
+            <input
+              className="headerDate"
+              name="targetDate"
+              type="date"
+              aria-label="기준일"
+              value={targetDate}
+              onChange={(event) => changeTargetDate(event.target.value)}
+            />
+          )}
+          {(tab === "overview" || tab === "assets") && (
+            <div className="controlCurrencyToggle" role="group" aria-label="표시 통화 기준">
+              <Segmented
+                options={{ native: "통화별", krw: "원화" }}
+                value={overviewCurrencyView}
+                onChange={(value) => setOverviewCurrencyView(value as RealizedGainCurrencyView)}
+              />
+            </div>
+          )}
           <button
             className="iconButton headerRefreshButton"
             type="button"
-            onClick={() => void load(undefined, { refreshLatest: true, allowCachedData: false, showFeedback: true })}
-            disabled={isRefreshingDashboard}
-            aria-label="데이터 새로고침"
-            title="데이터 새로고침"
+            onClick={() => void refreshAll()}
+            disabled={isRefreshBusy}
+            title="현재가와 빠진 과거 시세를 받아 화면을 새로 계산합니다."
           >
-            <RefreshCw size={20} />
-            <span>{isRefreshingDashboard ? "갱신 중" : "데이터"}</span>
+            <RefreshCw size={18} aria-hidden="true" />
+            <span>
+              <b>{isRefreshing ? "갱신 중" : isHistoryUpdating ? "불러오는 중" : "새로고침"}</b>
+              {lastPriceAt && <small>{priceAgeText(lastPriceAt, now)}</small>}
+            </span>
           </button>
         </div>
       </header>
 
-      <section className="controlBar">
-        <label>
-          <CalendarDays size={17} />
-          <input
-            name="targetDate"
-            type="date"
-            value={targetDate}
-            onChange={(event) => changeTargetDate(event.target.value)}
-          />
-        </label>
-        <div className="controlCurrencyToggle" role="group" aria-label="표시 통화 기준">
-          <Segmented
-            options={realizedGainCurrencyViewLabels}
-            value={overviewCurrencyView}
-            onChange={(value) => setOverviewCurrencyView(value as RealizedGainCurrencyView)}
-          />
-        </div>
-        <button
-          className="priceRefreshButton"
-          type="button"
-          onClick={() => void updateTickerPrices()}
-          disabled={!tickerAssets.length || isRefreshingPrices}
-          title="보유 종목의 현재가를 가져와 오늘 평가액에 반영합니다."
-        >
-          <RefreshCw size={16} />
-          <span>{isRefreshingPrices ? "현재가 갱신 중" : "현재가 갱신"}</span>
-        </button>
-        <button
-          className="priceRefreshButton"
-          type="button"
-          onClick={() => void updateHistoricalPrices()}
-          disabled={!tickerAssets.length || isRefreshingHistoryPrices}
-          title="기간별 손익 계산을 위해 과거 일별 주가와 환율을 DB에 저장합니다."
-        >
-          <RefreshCw size={16} />
-          <span>{isRefreshingHistoryPrices ? "일별 시세 저장 중" : "과거 일별 시세 저장"}</span>
-        </button>
-      </section>
-
-      {status && <Notice message={status} onDismiss={() => setStatus("")} />}
-      {feedback && <Notice message={feedback} tone="success" onDismiss={() => setFeedback("")} />}
-      {dashboardSyncedAt && (
-        <div className={isUsingSnapshot ? "snapshotStatus" : "snapshotStatus live"} role="status">
-          <span>
-            {isShowingDifferentDate
-              ? `${formatDisplayDate(displayedDashboardDate ?? targetDate)} 데이터 표시 중`
-              : isUsingSnapshot
-                ? "최근 저장 데이터 표시 중"
-                : "최신 데이터 표시 중"}
-          </span>
-          <time dateTime={dashboardSyncedAt}>
-            {isShowingDifferentDate
-              ? `${formatDisplayDate(targetDate)} 데이터 ${isHistoryUpdating ? "불러오는 중" : "대기 중"} · 마지막 갱신 ${formatDisplayDateTime(
-                  dashboardSyncedAt
-                )}`
-              : `마지막 갱신 ${formatDisplayDateTime(dashboardSyncedAt)}`}
-          </time>
-        </div>
-      )}
+      <div className="noticeStack">
+        {status && <Notice message={status} onDismiss={() => setStatus("")} />}
+        {feedback && <Notice message={feedback} tone="success" onDismiss={() => setFeedback("")} />}
+      </div>
 
       {tab === "overview" && (
         <>
@@ -1551,8 +1461,16 @@ export function App() {
                 <span>총 자산 현황</span>
                 <strong>{formatKrw(summary?.totalValueKrw ?? 0)}</strong>
               </div>
-              <span>통화별 자산 구성</span>
-              <p className={gainClass(summary?.unrealizedGainKrw ?? 0)}>{overviewHeroIncomeText(summary)}</p>
+              <dl className="heroReturns">
+                <div>
+                  <dt>보유 종목 수익률</dt>
+                  <dd className={gainClass(summary?.unrealizedGainKrw ?? 0)}>{formatPercent(summary?.totalGainRate)}</dd>
+                </div>
+                <div>
+                  <dt>누적 손익 (실현·배당 포함)</dt>
+                  <dd className={gainClass(summary?.totalIncomeKrw ?? 0)}>{compactSignedKrw(summary?.totalIncomeKrw ?? 0)}</dd>
+                </div>
+              </dl>
               {overviewCurrencyBreakdown && (
                 <CurrencyComposition breakdown={overviewCurrencyBreakdown}>
                   <div className="heroLiquidity" aria-label="현금화 가능 비율">
@@ -1638,7 +1556,7 @@ export function App() {
               </div>
             </div>
             {trendView === "chart" ? (
-              <TimelineChart points={history} isUpdating={isHistoryUpdating} />
+              <TimelineChart points={history} basisDate={targetDate} isUpdating={isHistoryUpdating} />
             ) : (
               <LiquidityReleaseTable assets={summary?.assets ?? []} points={history} />
             )}
@@ -1661,7 +1579,6 @@ export function App() {
           summary={summary}
           history={comparisonHistory}
           transactions={transactions}
-          simulationResult={simulationResult}
           targetDate={targetDate}
         />
       )}
@@ -1696,7 +1613,7 @@ export function App() {
                 />
                 <Search size={16} />
               </div>
-              <select name="assetAccountFilter" value={assetAccountFilter} onChange={(event) => setAssetAccountFilter(event.target.value)}>
+              <select name="assetAccountFilter" aria-label="계좌 필터" value={assetAccountFilter} onChange={(event) => setAssetAccountFilter(event.target.value)}>
                 <option value="all">전체 계좌</option>
                 {accounts.map((account) => (
                   <option key={account.id} value={account.id}>
@@ -1706,6 +1623,7 @@ export function App() {
               </select>
               <select
                 name="assetTypeFilter"
+                aria-label="분류 필터"
                 value={assetTypeFilter}
                 onChange={(event) => setAssetTypeFilter(event.target.value as AssetType | "all")}
               >
@@ -1721,8 +1639,14 @@ export function App() {
               <section className="panel tradeEntryPanel" ref={tradePanelRef}>
                 <div className="sectionHeader">
                   <div>
-                    <h2>{editingAssetId || editingTransactionId ? "거래 수정" : "거래 등록"}</h2>
-                    <span>유형, 대상, 금액, 조건을 확인한 뒤 저장합니다.</span>
+                    <h2>{editingAssetId ? "자산 정보 수정" : editingTransactionId ? `${transactionLabels[transactionMode]} 기록 수정` : "거래 등록"}</h2>
+                    <span>
+                      {editingAssetId
+                        ? "보유 자산의 이름, 분류, 시세 연결, 매도 제한을 고칩니다."
+                        : editingTransactionId
+                          ? "저장한 거래를 고치면 보유 수량과 계좌 현금도 다시 계산됩니다."
+                          : "매수, 매도, 배당을 기록합니다."}
+                    </span>
                   </div>
                   <button
                     className="textButton"
@@ -1754,7 +1678,15 @@ export function App() {
                     setEditingAssetLotIds([]);
                     setAssetForm(emptyAssetForm);
                   }}
-                  onChange={setAssetForm}
+                  isAssetEdit={editingAssetId !== null}
+                  isTransactionEdit={editingTransactionId !== null}
+                  purchases={editingAssetPurchases}
+                  errors={fieldErrors}
+                  onEditPurchase={startTransactionEdit}
+                  onChange={(form) => {
+                    setAssetForm(form);
+                    setFieldErrors({});
+                  }}
                   onSearchTicker={() => void searchTickerCandidates()}
                   onSelectTicker={selectTicker}
                   isAggregateAssetEdit={editingAssetLotIds.length > 1 && transactionMode === "buy"}
@@ -1774,7 +1706,7 @@ export function App() {
             <div className="sectionHeader">
               <div>
                 <h2>거래 히스토리</h2>
-                <span>차익실현과 배당수익이 날짜별로 남습니다.</span>
+                <span>금액은 거래금액이고, 손익은 따로 표시합니다.</span>
               </div>
             </div>
             <TransactionList
@@ -1801,8 +1733,15 @@ export function App() {
             setSimulationRange("custom");
             setSimulationEndDate(dateValue);
           }}
-          onMonthlyFormChange={setMonthlyIncomeForm}
-          onOneTimeFormChange={setOneTimeIncomeForm}
+          errors={fieldErrors}
+          onMonthlyFormChange={(form) => {
+            setMonthlyIncomeForm(form);
+            setFieldErrors({});
+          }}
+          onOneTimeFormChange={(form) => {
+            setOneTimeIncomeForm(form);
+            setFieldErrors({});
+          }}
           onAddMonthlyIncome={(event) => addSimulationIncome("monthly", event)}
           onAddOneTimeIncome={(event) => addSimulationIncome("one_time", event)}
           onCancelIncomeEdit={cancelSimulationIncomeEdit}
@@ -1816,13 +1755,13 @@ export function App() {
           <section className="accountsHero">
             <div className="accountsHeroCopy">
               <span>계좌 관리</span>
-              <h2>연결 계좌 {accounts.length.toLocaleString("ko-KR")}개</h2>
+              <h2>연결 계좌 {openAccounts.length.toLocaleString("ko-KR")}개</h2>
               <p>은행, 증권사, 부동산 등 자산을 묶는 단위와 현금화 제한 상태를 함께 관리합니다.</p>
             </div>
             <div className="accountsHeroStats" aria-label="계좌 요약">
               <span>
                 <small>전체 계좌</small>
-                <b>{accounts.length.toLocaleString("ko-KR")}개</b>
+                <b>{openAccounts.length.toLocaleString("ko-KR")}개</b>
               </span>
               <span>
                 <small>자산 연결</small>
@@ -1850,46 +1789,42 @@ export function App() {
               </div>
               <form className="accountForm" noValidate onSubmit={(event) => void submitAccount(event)}>
                 <div className="accountFormGrid">
-                  <label className="fieldGroup">
-                    <span>계좌명</span>
+                  <Field label="계좌명" error={fieldErrors.accountName}>
                     <input
                       name="accountName"
                       placeholder="계좌명"
                       value={accountForm.name}
-                      onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })}
+                      onChange={(event) => changeAccountForm({ ...accountForm, name: event.target.value })}
                     />
-                  </label>
-                  <label className="fieldGroup">
-                    <span>기관</span>
+                  </Field>
+                  <Field label="기관">
                     <input
                       name="institution"
                       placeholder="기관"
                       value={accountForm.institution}
-                      onChange={(event) => setAccountForm({ ...accountForm, institution: event.target.value })}
+                      onChange={(event) => changeAccountForm({ ...accountForm, institution: event.target.value })}
                     />
-                  </label>
+                  </Field>
                 </div>
                 <div className="accountCashEditor">
-                  <label className="fieldGroup">
-                    <span>원화 현금</span>
+                  <Field label="원화 현금" error={fieldErrors.cashKrw}>
                     <input
                       name="cashKrw"
                       inputMode="decimal"
                       placeholder="0"
                       value={accountForm.cashKrw}
-                      onChange={(event) => setAccountForm({ ...accountForm, cashKrw: event.target.value })}
+                      onChange={(event) => changeAccountForm({ ...accountForm, cashKrw: event.target.value })}
                     />
-                  </label>
-                  <label className="fieldGroup">
-                    <span>달러 현금</span>
+                  </Field>
+                  <Field label="달러 현금" error={fieldErrors.cashUsd}>
                     <input
                       name="cashUsd"
                       inputMode="decimal"
                       placeholder="0"
                       value={accountForm.cashUsd}
-                      onChange={(event) => setAccountForm({ ...accountForm, cashUsd: event.target.value })}
+                      onChange={(event) => changeAccountForm({ ...accountForm, cashUsd: event.target.value })}
                     />
-                  </label>
+                  </Field>
                 </div>
                 <div className="fieldGroup accountIconField">
                   <span>계좌 아이콘</span>
@@ -1908,7 +1843,7 @@ export function App() {
                             name="accountIconKey"
                             value={option.key}
                             checked={isSelected}
-                            onChange={() => setAccountForm({ ...accountForm, iconKey: option.key })}
+                            onChange={() => changeAccountForm({ ...accountForm, iconKey: option.key })}
                           />
                           <span className="accountIconPreview" aria-hidden="true">
                             <AccountIcon />
@@ -1926,7 +1861,7 @@ export function App() {
                       type="checkbox"
                       checked={accountForm.liquidityRestricted}
                       onChange={(event) =>
-                        setAccountForm({
+                        changeAccountForm({
                           ...accountForm,
                           liquidityRestricted: event.target.checked,
                           liquidityUnlockDate: event.target.checked ? accountForm.liquidityUnlockDate : ""
@@ -1937,27 +1872,29 @@ export function App() {
                   </label>
                   {accountForm.liquidityRestricted && (
                     <div className="accountRestrictionFields">
-                      <label className="dateInput">
-                        해지 가능일
+                      <Field label="해지 가능일" error={fieldErrors.accountUnlockDate}>
                         <input
                           name="accountLiquidityUnlockDate"
                           type="date"
                           value={accountForm.liquidityUnlockDate}
-                          onChange={(event) => setAccountForm({ ...accountForm, liquidityUnlockDate: event.target.value })}
+                          onChange={(event) => changeAccountForm({ ...accountForm, liquidityUnlockDate: event.target.value })}
                         />
-                      </label>
-                      <input
-                        name="liquidityRestrictionReason"
-                        placeholder="제한 사유 예: ISA, 연금"
-                        value={accountForm.liquidityRestrictionReason}
-                        onChange={(event) => setAccountForm({ ...accountForm, liquidityRestrictionReason: event.target.value })}
-                      />
+                      </Field>
+                      <Field label="제한 사유">
+                        <input
+                          name="liquidityRestrictionReason"
+                          placeholder="예: ISA, 연금"
+                          value={accountForm.liquidityRestrictionReason}
+                          onChange={(event) => changeAccountForm({ ...accountForm, liquidityRestrictionReason: event.target.value })}
+                        />
+                      </Field>
                     </div>
                   )}
                 </div>
+                <FormError message={fieldErrors.accountForm} />
                 <button type="submit" disabled={isSavingAccount}>
-                  <Plus size={18} />
-                  {isSavingAccount ? "저장 중" : editingAccountId ? "수정" : "추가"}
+                  {!editingAccountId && <Plus size={18} />}
+                  {isSavingAccount ? "저장 중" : editingAccountId ? "계좌 수정 저장" : "계좌 추가"}
                 </button>
               </form>
             </section>
@@ -1966,14 +1903,14 @@ export function App() {
               <div className="sectionHeader">
                 <div>
                   <h2>계좌 목록</h2>
-                  <span>{accounts.length.toLocaleString("ko-KR")}개 계좌 · 제한 {restrictedAccountCount.toLocaleString("ko-KR")}개</span>
+                  <span>{openAccounts.length.toLocaleString("ko-KR")}개 계좌 · 제한 {restrictedAccountCount.toLocaleString("ko-KR")}개</span>
                 </div>
               </div>
               <div className="accountList accountCardGrid">
-                {accounts.length === 0 ? (
+                {openAccounts.length === 0 ? (
                   <span className="emptyText">등록된 계좌 없음</span>
                 ) : (
-                  accounts.map((account) => {
+                  openAccounts.map((account) => {
                     const accountAssetCount = accountAssetCounts.get(account.id) ?? 0;
                     const accountValueKrw = accountValueById.get(account.id) ?? 0;
                     const accountCash = accountCashById.get(account.id);
@@ -1995,6 +1932,9 @@ export function App() {
                           <div className="rowActions accountCardActions">
                             <button type="button" onClick={() => startAccountEdit(account)} aria-label={`${account.name} 수정`}>
                               <Pencil size={16} />
+                            </button>
+                            <button type="button" onClick={() => void archiveAccount(account, true)} aria-label={`${account.name} 보관`} title="보관">
+                              <Archive size={16} />
                             </button>
                             <button type="button" onClick={() => void removeAccount(account)} aria-label={`${account.name} 삭제`}>
                               <Trash2 size={16} />
@@ -2033,6 +1973,24 @@ export function App() {
                   })
                 )}
               </div>
+              {archivedAccounts.length > 0 && (
+                <details className="archivedAccounts">
+                  <summary>보관한 계좌 {archivedAccounts.length.toLocaleString("ko-KR")}개</summary>
+                  <ul>
+                    {archivedAccounts.map((account) => (
+                      <li key={account.id}>
+                        <span>{account.name}</span>
+                        <button className="textButton" type="button" onClick={() => void archiveAccount(account, false)}>
+                          보관 해제
+                        </button>
+                        <button className="textButton" type="button" onClick={() => void removeAccount(account)}>
+                          삭제
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </section>
           </section>
         </section>
@@ -2059,7 +2017,7 @@ function Notice({
   onDismiss: () => void;
 }) {
   return (
-    <div className={tone === "success" ? "notice success" : "notice"} role="status">
+    <div className={tone === "success" ? "notice success" : "notice"} role={tone === "success" ? "status" : "alert"}>
       <span>{message}</span>
       <button type="button" onClick={onDismiss} aria-label="알림 닫기">
         <X size={16} />
@@ -2068,33 +2026,49 @@ function Notice({
   );
 }
 
+function Field({ label, error, children }: { label: string; error?: string; children: ReactElement<AriaAttributes> }) {
+  const errorId = useId();
+  return (
+    <div className="fieldGroup">
+      <label>
+        <span>{label}</span>
+        {error ? cloneElement(children, { "aria-invalid": true, "aria-describedby": errorId }) : children}
+      </label>
+      {error && (
+        <small className="fieldError" id={errorId}>
+          {error}
+        </small>
+      )}
+    </div>
+  );
+}
+
+function FormError({ message }: { message?: string }) {
+  if (!message) return null;
+  return (
+    <p className="formError" role="alert" tabIndex={-1}>
+      {message}
+    </p>
+  );
+}
+
 function ComparisonDashboardView({
   summary,
   history,
   transactions,
-  simulationResult,
   targetDate
 }: {
   summary: Summary | null;
   history: HistoryPoint[];
   transactions: AssetTransaction[];
-  simulationResult: SimulationResult;
   targetDate: string;
 }) {
-  const [activeInsightMetric, setActiveInsightMetric] = useState<string | null>(null);
-  const insightMetricDetails = useMemo(
-    () => (summary ? buildSummaryMetricDetails(summary, transactions, targetDate) : new Map<string, MetricDetail>()),
-    [summary, transactions, targetDate]
-  );
-  const activeInsightDetail = activeInsightMetric ? insightMetricDetails.get(activeInsightMetric) ?? null : null;
-  const toggleInsightMetric = (metricKey: string) => setActiveInsightMetric((current) => (current === metricKey ? null : metricKey));
-
   if (!summary) {
     return (
       <section className="insightDashboard">
         <section className="insightHero">
           <div>
-            <span>비교 대시보드</span>
+            <span>변화와 점검</span>
             <h2>데이터를 불러오는 중입니다.</h2>
           </div>
         </section>
@@ -2108,188 +2082,52 @@ function ComparisonDashboardView({
     summary.totalValueKrw
   ).slice(0, 5);
   const accountRows = summary.byAccountDetails.filter((item) => item.valueKrw > 0).slice(0, 5);
-  const categoryRows = summary.byTypeDetails.filter((item) => item.valueKrw > 0);
   const topPerformers = performanceRows(summary.assets, "top");
   const bottomPerformers = performanceRows(summary.assets, "bottom");
-  const liquidShare = summary.totalValueKrw > 0 ? roundNumber((summary.liquidValueKrw / summary.totalValueKrw) * 100, 1) : 0;
-  const liquidityRows: DashboardRankRow[] = [
-    {
-      key: "liquid",
-      label: "즉시 현금화",
-      valueKrw: summary.liquidValueKrw,
-      share: liquidShare,
-      detail: "현재 기준 사용 가능"
-    },
-    {
-      key: "account-locked",
-      label: "계좌 제한",
-      valueKrw: summary.accountLockedValueKrw,
-      share: summary.totalValueKrw > 0 ? roundNumber((summary.accountLockedValueKrw / summary.totalValueKrw) * 100, 1) : 0,
-      detail: "ISA, 연금, 만기형 계좌"
-    },
-    {
-      key: "asset-locked",
-      label: "자산 제한",
-      valueKrw: summary.assetLockedValueKrw,
-      share: summary.totalValueKrw > 0 ? roundNumber((summary.assetLockedValueKrw / summary.totalValueKrw) * 100, 1) : 0,
-      detail: "종목별 매도 가능일"
-    }
-  ];
   const previousPoint = previousHistoryPoint(history, targetDate);
   const recentDelta = previousPoint ? summary.totalValueKrw - previousPoint.totalValueKrw : null;
   const periodRows = dashboardPeriodRows(summary, history, targetDate);
   const incomePeriodRows = dashboardIncomePeriodRows(summary, history, targetDate);
   const insights = dashboardRiskInsights(summary, topAssets, accountRows, bottomPerformers, history, targetDate);
   const transactionFlow = buildTransactionFlow(transactions);
-  const futureLiquidDelta = simulationResult.finalPoint.liquidValueKrw - summary.liquidValueKrw;
-  const insightKpiMetrics: MetricTile[] = [
-    {
-      key: "total-assets",
-      detailKey: "total-assets",
-      title: "총자산",
-      value: compactKrw(summary.totalValueKrw),
-      detail: `기준일 ${formatDisplayDate(targetDate)}`,
-      icon: <BarChart3 />,
-      priority: "high"
-    },
-    {
-      key: "total-cost",
-      detailKey: "total-cost",
-      title: "총 원금",
-      value: compactKrw(summary.totalCostKrw),
-      detail: "보유 원가 기준",
-      icon: <WalletCards />,
-      priority: "high"
-    },
-    {
-      key: "unrealized",
-      detailKey: "unrealized",
-      title: "평가손익",
-      value: compactSignedKrw(summary.unrealizedGainKrw),
-      detail: `총수익 ${compactSignedKrw(summary.totalIncomeKrw)}`,
-      icon: <TrendingUp />,
-      tone: summary.unrealizedGainKrw >= 0 ? "positive" : "negative",
-      priority: "high"
-    },
-    {
-      key: "locked",
-      detailKey: "locked",
-      title: "제한 금액",
-      value: compactKrw(summary.lockedValueKrw),
-      detail: `계좌 ${compactKrw(summary.accountLockedValueKrw)} · 자산 ${compactKrw(summary.assetLockedValueKrw)}`,
-      icon: <Landmark />,
-      tone: "warning",
-      priority: "high"
-    }
+  const changeRows = [
+    { label: previousPoint ? `${formatDisplayDate(previousPoint.date)} 대비` : "전날 대비", deltaKrw: recentDelta },
+    ...periodRows.filter((row) => row.label === "1개월 전" || row.label === "1년 전").map((row) => ({ label: `${row.label} 대비`, deltaKrw: row.deltaKrw }))
   ];
 
   return (
     <section className="insightDashboard">
       <section className="insightHero">
         <div className="insightHeroCopy">
-          <span>비교 대시보드</span>
-          <h2>{formatKrw(summary.totalValueKrw)}</h2>
-          <p>
-            총 원금 {compactKrw(summary.totalCostKrw)} · 평가손익 {compactSignedKrw(summary.unrealizedGainKrw)} · 수익률 {formatPercent(summary.totalGainRate)}
-          </p>
+          <span>변화와 점검</span>
+          <h2>총자산이 얼마나 달라졌나</h2>
+          <p>입금과 출금도 포함한 변화입니다. 투자로 번 금액은 아래 누적 손익 변화에서 확인하세요.</p>
         </div>
-        <div className="insightHeroStats" aria-label="핵심 비교 수치">
-          <div>
-            <span>최근 변화</span>
-            <b className={recentDelta === null ? "" : gainClass(recentDelta)}>{recentDelta === null ? "데이터 부족" : compactSignedKrw(recentDelta)}</b>
-          </div>
-          <div>
-            <span>현금화</span>
-            <b>{formatPercent(summary.liquidRatio)}</b>
-          </div>
-          <div>
-            <span>집중도</span>
-            <b>{formatPercent(topAssets[0]?.totalShare)}</b>
-          </div>
-          <div>
-            <span>시세 오류</span>
-            <b>{summary.assets.filter((asset) => asset.lastPriceError).length}개</b>
-          </div>
+        <div className="insightHeroStats" aria-label="총자산 변화">
+          {changeRows.map((row) => (
+            <div key={row.label}>
+              <span>{row.label}</span>
+              <b className={row.deltaKrw === null ? "" : gainClass(row.deltaKrw)}>{row.deltaKrw === null ? "기록 없음" : compactSignedKrw(row.deltaKrw)}</b>
+            </div>
+          ))}
         </div>
       </section>
 
-      <MetricGrid
-        className="insightKpiGrid"
-        ariaLabel="비교 핵심 지표"
-        metrics={insightKpiMetrics}
-        activeMetric={activeInsightMetric}
-        activeDetail={activeInsightDetail}
-        detailPanelIdPrefix="insight-metric-detail"
-        onToggle={toggleInsightMetric}
-        onClose={() => setActiveInsightMetric(null)}
-      />
-
       <section className="insightGrid">
-        <article className="insightPanel wide">
-          <PanelTitle icon={<Layers />} title="한눈에 보는 자산 구조" detail="분류, 계좌, 현금화 가능성을 같은 기준으로 비교합니다." />
-          <DashboardStackBar rows={categoryRows.map((item) => ({ key: item.key, label: assetLabels[item.key as AssetType] ?? item.label, valueKrw: item.valueKrw, share: item.share }))} />
-          <DashboardRankList
-            rows={categoryRows.map((item) => ({
-              key: item.key,
-              label: assetLabels[item.key as AssetType] ?? item.label,
-              valueKrw: item.valueKrw,
-              share: item.share,
-              detail: `수익률 ${formatPercent(item.gainRate)}`
-            }))}
-          />
-        </article>
-
-        <TransactionFlowCard flow={transactionFlow} />
-
         <article className="insightPanel">
-          <PanelTitle icon={<WalletCards />} title="계좌별 비교" detail="계좌별 평가액과 전체 비중" />
-          <DashboardRankList
-            rows={accountRows.map((item) => ({
-              key: item.key,
-              label: item.label,
-              valueKrw: item.valueKrw,
-              share: item.share,
-              detail: `수익률 ${formatPercent(item.gainRate)}`
-            }))}
-            valueFormatter={formatKrwThousands}
-          />
-        </article>
-
-        <article className="insightPanel">
-          <PanelTitle icon={<Target />} title="상위 비중 종목" detail="같은 종목은 합산 기준" />
-          <DashboardRankList
-            rows={topAssets.map((asset) => ({
-              key: asset.key,
-              label: asset.name,
-              valueKrw: asset.valueKrw,
-              share: asset.totalShare ?? 0,
-              detail: `수익률 ${formatPercent(asset.gainRate)}`
-            }))}
-          />
-        </article>
-
-        <article className="insightPanel">
-          <PanelTitle icon={<TrendingUp />} title="수익률 상위" detail="원금이 있는 보유 종목 기준" />
-          <PerformanceList rows={topPerformers} emptyText="수익률을 계산할 종목 데이터가 부족합니다." />
-        </article>
-
-        <article className="insightPanel">
-          <PanelTitle icon={<AlertTriangle />} title="손실·오류 확인" detail="하위 수익률과 시세 오류" />
-          <PerformanceList rows={bottomPerformers} emptyText="손실률이 큰 종목이 없습니다." />
-        </article>
-
-        <article className="insightPanel wide">
-          <PanelTitle icon={<CircleDollarSign />} title="현금화 가능성 비교" detail="즉시 가능, 계좌 제한, 자산 제한을 분리합니다." />
-          <DashboardStackBar rows={liquidityRows} tone="liquidity" />
-          <DashboardRankList rows={liquidityRows} />
-          <div className="insightFutureNote">
-            <span>시뮬레이션 종료 시 현금화 가능 변화</span>
-            <b className={gainClass(futureLiquidDelta)}>{compactSignedKrw(futureLiquidDelta)}</b>
+          <PanelTitle icon={<AlertTriangle />} title="점검할 것" detail="집중도, 손실, 시세 상태" />
+          <div className="riskInsightList">
+            {insights.map((item) => (
+              <div className={`riskInsightItem ${item.tone}`} key={item.title}>
+                <strong>{item.title}</strong>
+                <span>{item.detail}</span>
+              </div>
+            ))}
           </div>
         </article>
 
         <article className="insightPanel">
-          <PanelTitle icon={<Activity />} title="기간 비교" detail="저장된 히스토리 기준" />
+          <PanelTitle icon={<Activity />} title="총자산 변화" detail="그날의 총자산과 지금의 차이" />
           <div className="periodCompareList">
             {periodRows.map((row) => (
               <div className="periodCompareRow" key={row.label}>
@@ -2307,20 +2145,33 @@ function ComparisonDashboardView({
         </article>
 
         <article className="insightPanel">
-          <PanelTitle icon={<TrendingUp />} title="수익 변동 비교" detail="저장된 히스토리의 총수익 기준" />
+          <PanelTitle icon={<TrendingUp />} title="누적 손익 변화" detail="그날 이후 늘거나 줄어든 손익" />
           <DashboardIncomeChangeCompare rows={incomePeriodRows} />
         </article>
 
+        <TransactionFlowCard flow={transactionFlow} />
+
         <article className="insightPanel">
-          <PanelTitle icon={<AlertTriangle />} title="리스크 인사이트" detail="집중도, 손실, 데이터 상태" />
-          <div className="riskInsightList">
-            {insights.map((item) => (
-              <div className={`riskInsightItem ${item.tone}`} key={item.title}>
-                <strong>{item.title}</strong>
-                <span>{item.detail}</span>
-              </div>
-            ))}
-          </div>
+          <PanelTitle icon={<TrendingUp />} title="수익 종목" detail="수익률이 높은 순서로 최대 3개" />
+          <PerformanceList rows={topPerformers} emptyText="수익 중인 종목이 없습니다." />
+        </article>
+
+        <article className="insightPanel">
+          <PanelTitle icon={<AlertTriangle />} title="손실 종목" detail="수익률이 낮은 순서로 최대 3개" />
+          <PerformanceList rows={bottomPerformers} emptyText="손실 중인 종목이 없습니다." />
+        </article>
+
+        <article className="insightPanel">
+          <PanelTitle icon={<Target />} title="상위 비중 종목" detail="같은 종목은 합산 기준" />
+          <DashboardRankList
+            rows={topAssets.map((asset) => ({
+              key: asset.key,
+              label: asset.name,
+              valueKrw: asset.valueKrw,
+              share: asset.totalShare ?? 0,
+              detail: `수익률 ${formatPercent(asset.gainRate)}`
+            }))}
+          />
         </article>
       </section>
     </section>
@@ -2411,35 +2262,10 @@ function PanelTitle({ icon, title, detail }: { icon: ReactNode; title: string; d
   );
 }
 
-function DashboardStackBar({ rows, tone }: { rows: DashboardRankRow[]; tone?: "liquidity" }) {
-  const visibleRows = rows.filter((row) => row.valueKrw > 0 && row.share > 0);
-
-  if (visibleRows.length === 0) {
-    return <span className="emptyText">비교할 데이터가 없습니다.</span>;
-  }
-
-  return (
-    <div className="dashboardStackBar" aria-label="자산 구성 비중">
-      {visibleRows.map((row, index) => (
-        <span
-          key={row.key}
-          style={{
-            width: `${Math.max(2, row.share)}%`,
-            background: tone === "liquidity" ? liquidityDashboardColor(row.key) : allocationColors[index % allocationColors.length]
-          }}
-          title={`${row.label} ${formatPercent(row.share)}`}
-        />
-      ))}
-    </div>
-  );
-}
-
 function DashboardRankList({
-  rows,
-  valueFormatter = formatKrw
+  rows
 }: {
   rows: DashboardRankRow[];
-  valueFormatter?: (value: number) => string;
 }) {
   const visibleRows = rows.filter((row) => row.valueKrw > 0);
 
@@ -2453,10 +2279,10 @@ function DashboardRankList({
         <div className="dashboardRankRow" key={row.key}>
           <div className="dashboardRankMain">
             <span>
-              <i style={{ background: liquidityDashboardColor(row.key) || allocationColors[index % allocationColors.length] }} />
+              <i style={{ background: allocationColors[index % allocationColors.length] }} />
               <strong>{row.label}</strong>
             </span>
-            <b>{valueFormatter(row.valueKrw)}</b>
+            <b>{formatKrw(row.valueKrw)}</b>
           </div>
           <div className="dashboardRankMeta">
             <span>{row.detail ?? `전체 ${formatPercent(row.share)}`}</span>
@@ -2466,7 +2292,7 @@ function DashboardRankList({
             <i
               style={{
                 width: `${Math.max(2, Math.min(100, row.share))}%`,
-                background: liquidityDashboardColor(row.key) || allocationColors[index % allocationColors.length]
+                background: allocationColors[index % allocationColors.length]
               }}
             />
           </span>
@@ -2675,6 +2501,7 @@ function SimulationView({
   endDate,
   monthlyForm,
   oneTimeForm,
+  errors,
   onRangeChange,
   onEndDateChange,
   onMonthlyFormChange,
@@ -2693,6 +2520,7 @@ function SimulationView({
   endDate: string;
   monthlyForm: SimulationIncomeForm;
   oneTimeForm: SimulationIncomeForm;
+  errors: FieldErrors;
   onRangeChange: (range: string) => void;
   onEndDateChange: (dateValue: string) => void;
   onMonthlyFormChange: (form: SimulationIncomeForm) => void;
@@ -2956,6 +2784,7 @@ function SimulationView({
               accounts={accounts}
               form={activeIncomeFormType === "monthly" ? monthlyForm : oneTimeForm}
               isEditing={editingIncome?.type === activeIncomeFormType}
+              errors={errors}
               onChange={activeIncomeFormType === "monthly" ? onMonthlyFormChange : onOneTimeFormChange}
               onCancelEdit={closeIncomeEditor}
               onSubmit={activeIncomeFormType === "monthly" ? onAddMonthlyIncome : onAddOneTimeIncome}
@@ -3482,24 +3311,12 @@ function summarizePriceRefreshFailures(
   return ` (${failed.slice(0, 3).join(", ")}${failed.length > 3 ? ` 외 ${failed.length - 3}개` : ""})`;
 }
 
-function summarizePriceHistoryFailures(
-  results: Array<{ ticker: string | null; market: AssetMarket; ok: boolean; message?: string }>,
-  fxResult: { ok: boolean; count: number; message?: string } | null
-) {
-  const failed = results
-    .filter((item) => !item.ok)
-    .map((item) => item.ticker || marketLabels[item.market])
-    .filter(Boolean);
-  if (fxResult && !fxResult.ok) failed.push("환율");
-  if (failed.length === 0) return "";
-  return ` (${failed.slice(0, 3).join(", ")}${failed.length > 3 ? ` 외 ${failed.length - 3}개` : ""})`;
-}
-
 function SimulationIncomeForm({
   type,
   accounts,
   form,
   isEditing,
+  errors,
   onChange,
   onCancelEdit,
   onSubmit
@@ -3508,12 +3325,13 @@ function SimulationIncomeForm({
   accounts: Account[];
   form: SimulationIncomeForm;
   isEditing: boolean;
+  errors: FieldErrors;
   onChange: (form: SimulationIncomeForm) => void;
   onCancelEdit: () => void;
   onSubmit: (event: FormEvent) => void;
 }) {
   const isMonthly = type === "monthly";
-  const amountKrw = Number(form.amount);
+  const amountKrw = Number(normalizeNumberFields({ amount: form.amount }, { amount: "금액" }).form.amount);
   const account = form.accountId ? accounts.find((item) => item.id === form.accountId) ?? null : null;
   const dateText = isMonthly
     ? form.repeatsIndefinitely
@@ -3528,44 +3346,44 @@ function SimulationIncomeForm({
         : "기간 내 현금화 불가";
 
   return (
-    <form className="simulationForm" onSubmit={onSubmit}>
-      <input
-        name={`${type}Name`}
-        placeholder={isMonthly ? "수입 이름" : "입금 이름"}
-        value={form.name}
-        onChange={(event) => onChange({ ...form, name: event.target.value })}
-      />
-      <input
-        name={`${type}Amount`}
-        type="number"
-        min="0"
-        step="1000"
-        placeholder="금액"
-        value={form.amount}
-        onChange={(event) => onChange({ ...form, amount: event.target.value })}
-      />
-      <label className="dateInput">
-        {isMonthly ? "시작일" : "입금일"}
+    <form className="simulationForm" noValidate onSubmit={onSubmit}>
+      <Field label="이름" error={errors[`${type}Name`]}>
+        <input
+          name={`${type}Name`}
+          placeholder={isMonthly ? "예: 월급" : "예: 성과급"}
+          value={form.name}
+          onChange={(event) => onChange({ ...form, name: event.target.value })}
+        />
+      </Field>
+      <Field label="금액 (원)" error={errors[`${type}Amount`]}>
+        <input
+          name={`${type}Amount`}
+          inputMode="numeric"
+          value={form.amount}
+          onChange={(event) => onChange({ ...form, amount: event.target.value })}
+        />
+      </Field>
+      <Field label={isMonthly ? "시작일" : "입금일"} error={errors[`${type}StartDate`]}>
         <input
           name={`${type}StartDate`}
           type="date"
           value={form.startDate}
           onChange={(event) => onChange({ ...form, startDate: event.target.value })}
         />
-      </label>
-      <select
-        name={`${type}Account`}
-        value={form.accountId}
-        onChange={(event) => onChange({ ...form, accountId: event.target.value })}
-      >
-        <option value="">계좌 제한 없음</option>
-        {accounts.map((account) => (
-          <option key={account.id} value={account.id}>
-            {account.name}
-            {account.liquidityRestricted && account.liquidityUnlockDate ? ` · ${account.liquidityUnlockDate} 이후` : ""}
-          </option>
-        ))}
-      </select>
+      </Field>
+      <Field label="입금 계좌">
+        <select name={`${type}Account`} value={form.accountId} onChange={(event) => onChange({ ...form, accountId: event.target.value })}>
+          <option value="">계좌 제한 없음</option>
+          {accounts
+            .filter((account) => !account.archivedAt || account.id === form.accountId)
+            .map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.name}
+                {account.liquidityRestricted && account.liquidityUnlockDate ? ` · ${account.liquidityUnlockDate} 이후` : ""}
+              </option>
+            ))}
+        </select>
+      </Field>
       {isMonthly && (
         <>
           <label className="toggleRow">
@@ -3578,44 +3396,41 @@ function SimulationIncomeForm({
             />
           </label>
           {!form.repeatsIndefinitely && (
-            <label className="dateInput">
-              종료일
+            <Field label="종료일" error={errors.monthlyEndDate}>
               <input
                 name="monthlyEndDate"
                 type="date"
                 value={form.endDate}
                 onChange={(event) => onChange({ ...form, endDate: event.target.value })}
               />
-            </label>
+            </Field>
           )}
         </>
       )}
-      <select
-        name={`${type}Availability`}
-        value={form.availability}
-        onChange={(event) => onChange({ ...form, availability: event.target.value as SimulationAvailability })}
-      >
-        <option value="immediate">즉시 현금화 가능</option>
-        <option value="unlock_date">특정 날짜 이후 가능</option>
-        <option value="unavailable">기간 내 현금화 불가</option>
-      </select>
+      <Field label="현금화 시점">
+        <select
+          name={`${type}Availability`}
+          value={form.availability}
+          onChange={(event) => onChange({ ...form, availability: event.target.value as SimulationAvailability })}
+        >
+          <option value="immediate">즉시 현금화 가능</option>
+          <option value="unlock_date">특정 날짜 이후 가능</option>
+          <option value="unavailable">기간 내 현금화 불가</option>
+        </select>
+      </Field>
       {form.availability === "unlock_date" && (
-        <label className="dateInput">
-          해제일
+        <Field label="해제일" error={errors[`${type}UnlockDate`]}>
           <input
             name={`${type}UnlockDate`}
             type="date"
             value={form.unlockDate}
             onChange={(event) => onChange({ ...form, unlockDate: event.target.value })}
           />
-        </label>
+        </Field>
       )}
-      <input
-        name={`${type}Note`}
-        placeholder="메모"
-        value={form.note}
-        onChange={(event) => onChange({ ...form, note: event.target.value })}
-      />
+      <Field label="메모">
+        <input name={`${type}Note`} value={form.note} onChange={(event) => onChange({ ...form, note: event.target.value })} />
+      </Field>
       <div className="simulationFormPreview">
         <span>반영 미리보기</span>
         <strong>{Number.isFinite(amountKrw) && amountKrw > 0 ? formatKrw(amountKrw) : "금액 입력 필요"}</strong>
@@ -3623,6 +3438,7 @@ function SimulationIncomeForm({
           {dateText} · {account?.name ?? "계좌 제한 없음"} · {availabilityText}
         </small>
       </div>
+      <FormError message={errors.simulationForm} />
       <div className="simulationFormActions">
         {isEditing && (
           <button className="textButton" type="button" onClick={onCancelEdit}>
@@ -3689,11 +3505,16 @@ function AssetFormView({
   isSearchingTickers,
   isLoadingFx,
   isAggregateAssetEdit,
+  isAssetEdit,
+  isTransactionEdit,
+  purchases,
+  errors,
   tickerResults,
   onModeChange,
   onChange,
   onSearchTicker,
   onSelectTicker,
+  onEditPurchase,
   onSubmit
 }: {
   accounts: Account[];
@@ -3705,11 +3526,16 @@ function AssetFormView({
   isSearchingTickers: boolean;
   isLoadingFx: boolean;
   isAggregateAssetEdit: boolean;
+  isAssetEdit: boolean;
+  isTransactionEdit: boolean;
+  purchases: AssetTransaction[];
+  errors: FieldErrors;
   tickerResults: TickerSearchResult[];
   onModeChange: (mode: TransactionMode) => void;
   onChange: (form: AssetForm) => void;
   onSearchTicker: () => void;
   onSelectTicker: (ticker: TickerSearchResult) => void;
+  onEditPurchase: (transaction: AssetTransaction) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
   const [assetPickerSearch, setAssetPickerSearch] = useState("");
@@ -3736,15 +3562,13 @@ function AssetFormView({
       : null;
   const estimatedDividend = mode === "dividend" ? toNumberOrNull(numericForm.currentValue) ?? 0 : 0;
   const fxRate = Number(numericForm.fxRateToKrw || selectedPosition?.fxRateToKrw || 1);
-  const needsTargetSelection = mode === "buy" ? !form.accountId : !form.positionKey;
+  const hasForeignCurrency = form.currency !== "KRW";
   const fxRateLabel = mode === "sell" ? "매도 환율" : mode === "dividend" ? "배당 환율" : "현재 환율";
-  const fxRateHelp = isLoadingFx
-    ? "환율 자동 조회 중"
-    : mode === "sell"
-      ? "매도일 기준 자동 반영"
-      : mode === "dividend"
-        ? "배당일 기준 환율 입력"
-        : "매수일/현재 기준 자동 반영";
+  const fxRateHelp = isLoadingFx ? "환율 조회 중" : "날짜에 맞는 환율을 자동으로 채웁니다. 실제 적용된 환율로 고칠 수 있습니다.";
+  // A lot's quantity, price, date and rate belong to its buy record and are edited there.
+  const isPurchaseLocked = isAssetEdit && purchases.length > 0;
+  const valueLabel =
+    mode === "dividend" ? "배당금" : mode === "sell" ? "매도 단가" : form.ticker || form.quantity ? "현재가" : form.type === "cash" ? "잔액" : "평가액";
   const isLinkOnlyEdit = isAggregateAssetEdit && mode === "buy";
   const sellAllQuantity = mode === "sell" ? selectedPosition?.quantity ?? null : null;
   const isSellAllSelected =
@@ -3752,31 +3576,33 @@ function AssetFormView({
   const canSellAll = sellAllQuantity !== null && sellAllQuantity > 0 && !isLinkOnlyEdit;
 
   return (
-    <form className="assetForm" noValidate onSubmit={onSubmit}>
+    <form className={isAssetEdit ? "assetForm isAssetEdit" : "assetForm"} noValidate onSubmit={onSubmit}>
       {isLinkOnlyEdit && (
-        <div className="formNotice">
-          합산 자산은 분류, 티커 연동, 매도 제한 정보만 일괄 수정합니다. 수량, 원가, 매수 환율, 매수일은 각 거래 lot 값을 유지합니다.
-        </div>
+        <div className="formNotice">여러 번 나눠 산 자산입니다. 분류, 시장, 티커, 통화, 매도 제한만 한꺼번에 바뀝니다.</div>
       )}
-      <section className="formSection">
-        <div className="formStepHeader">
-          <span>1</span>
-          <div>
-            <strong>거래 유형</strong>
-            <p>매수, 매도, 배당 중 하나를 선택합니다.</p>
+      {!isAssetEdit && !isTransactionEdit && (
+        <section className="formSection">
+          <div className="formStepHeader">
+            <span>1</span>
+            <div>
+              <strong>거래 유형</strong>
+              <p>매수, 매도, 배당 중 하나를 선택합니다.</p>
+            </div>
           </div>
-        </div>
-        <div className="transactionMode">
-          <Segmented options={editableTransactionLabels} value={mode} onChange={(value) => onModeChange(value as TransactionMode)} />
-        </div>
-      </section>
+          <div className="transactionMode">
+            <Segmented options={editableTransactionLabels} value={mode} onChange={(value) => onModeChange(value as TransactionMode)} />
+          </div>
+        </section>
+      )}
 
       <section className="formSection">
         <div className="formStepHeader">
           <span>2</span>
           <div>
-            <strong>대상</strong>
-            <p>{mode === "buy" ? "계좌와 새 자산 정보를 입력합니다." : "거래할 보유 자산을 선택합니다."}</p>
+            <strong>{isAssetEdit ? "자산 정보" : "대상"}</strong>
+            <p>
+              {isAssetEdit ? "이름, 분류, 시세 연결을 바꿉니다." : mode === "buy" ? "계좌와 자산 정보를 입력합니다." : "거래할 보유 자산을 선택합니다."}
+            </p>
           </div>
         </div>
         {mode !== "buy" ? (
@@ -3784,29 +3610,30 @@ function AssetFormView({
             <input
               className="assetPickerSearch"
               name="assetPickerSearch"
+              aria-label="보유 자산 검색"
               placeholder="보유 자산 검색"
               value={assetPickerSearch}
               onChange={(event) => setAssetPickerSearch(event.target.value)}
             />
-            <select
-              className={needsTargetSelection ? "targetSelectWarning" : ""}
-              name="positionKey"
-              value={form.positionKey}
-              onChange={(event) => onChange(formFromSelectedPosition(form, positions, event.target.value))}
-            >
-              <option value="">보유 자산 선택</option>
-              {form.positionKey && !selectedPosition && <option value={form.positionKey}>{form.name || "기존 거래 포지션"}</option>}
-              {selectablePositions.map((position) => (
-                <option key={position.positionKey} value={position.positionKey}>
-                  {position.name} · {position.accountName} · {position.quantity?.toLocaleString("ko-KR") ?? "-"}주 · 평균{" "}
-                  {formatNativeAmount(position.averageCost ?? 0, position.currency)}
-                </option>
-              ))}
-            </select>
-            {needsTargetSelection && <span className="targetSelectHint">보유 자산을 먼저 선택해 주세요.</span>}
+            <Field label="보유 자산" error={errors.positionKey}>
+              <select
+                name="positionKey"
+                value={form.positionKey}
+                onChange={(event) => onChange(formFromSelectedPosition(form, positions, event.target.value))}
+              >
+                <option value="">보유 자산 선택</option>
+                {form.positionKey && !selectedPosition && <option value={form.positionKey}>{form.name || "기존 거래 포지션"}</option>}
+                {selectablePositions.map((position) => (
+                  <option key={position.positionKey} value={position.positionKey}>
+                    {position.name} · {position.accountName} · {position.quantity?.toLocaleString("ko-KR") ?? "-"}주 · 평균{" "}
+                    {formatNativeAmount(position.averageCost ?? 0, position.currency)}
+                  </option>
+                ))}
+              </select>
+            </Field>
             {selectedPosition && (
               <div className="holdingSnapshot">
-                <span>보유 {selectedPosition.quantity?.toLocaleString("ko-KR") ?? "-"}주 · {selectedPosition.lotCount}건 통합</span>
+                <span>보유 {selectedPosition.quantity?.toLocaleString("ko-KR") ?? "-"}주 · 매수 {selectedPosition.lotCount}건</span>
                 <span>
                   평균 {formatNativeAmount(selectedPosition.averageCost ?? 0, selectedPosition.currency)} · 현재{" "}
                   {formatNativeAmount(selectedPosition.currentValue ?? 0, selectedPosition.currency)}
@@ -3818,78 +3645,86 @@ function AssetFormView({
         ) : (
           <>
             <div className="formGrid three">
-              <select
-                className={needsTargetSelection ? "targetSelectWarning" : ""}
-                name="accountId"
-                value={form.accountId}
-                disabled={isLinkOnlyEdit}
-                onChange={(event) => onChange({ ...form, accountId: event.target.value })}
-              >
-                <option value="">계좌 선택</option>
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                name="assetType"
-                value={form.type}
-                onChange={(event) => {
-                  const type = event.target.value as AssetType;
-                  onChange({
-                    ...form,
-                    type,
-                    maturityCurrency: type === "bond" ? form.maturityCurrency || form.currency : form.maturityCurrency
-                  });
-                }}
-              >
-                {Object.entries(assetLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
-                name="market"
-                value={form.market}
-                onChange={(event) => {
-                  const market = event.target.value as AssetMarket;
-                  onChange({
-                    ...form,
-                    market,
-                    currency: market === "us" ? "USD" : form.currency === "USD" ? "KRW" : form.currency,
-                    maturityCurrency: market === "us" ? "USD" : form.currency === "USD" ? "KRW" : form.maturityCurrency,
-                    purchaseFxRateToKrw: market === "us" ? form.purchaseFxRateToKrw : "1",
-                    fxRateToKrw: market === "us" ? form.fxRateToKrw : "1",
-                    maturityFxRateToKrw: market === "us" ? form.maturityFxRateToKrw : "1"
-                  });
-                }}
-              >
-                {Object.entries(marketLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              <Field label="계좌" error={errors.accountId}>
+                <select
+                  name="accountId"
+                  value={form.accountId}
+                  disabled={isLinkOnlyEdit || isPurchaseLocked}
+                  onChange={(event) => onChange({ ...form, accountId: event.target.value })}
+                >
+                  <option value="">계좌 선택</option>
+                  {accounts
+                    .filter((account) => !account.archivedAt || account.id === form.accountId)
+                    .map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field label="분류">
+                <select
+                  name="assetType"
+                  value={form.type}
+                  onChange={(event) => {
+                    const type = event.target.value as AssetType;
+                    onChange({
+                      ...form,
+                      type,
+                      maturityCurrency: type === "bond" ? form.maturityCurrency || form.currency : form.maturityCurrency
+                    });
+                  }}
+                >
+                  {Object.entries(assetLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="시장">
+                <select
+                  name="market"
+                  value={form.market}
+                  onChange={(event) => {
+                    const market = event.target.value as AssetMarket;
+                    onChange({
+                      ...form,
+                      market,
+                      currency: market === "us" ? "USD" : form.currency === "USD" ? "KRW" : form.currency,
+                      maturityCurrency: market === "us" ? "USD" : form.currency === "USD" ? "KRW" : form.maturityCurrency,
+                      purchaseFxRateToKrw: market === "us" ? form.purchaseFxRateToKrw : "1",
+                      fxRateToKrw: market === "us" ? form.fxRateToKrw : "1",
+                      maturityFxRateToKrw: market === "us" ? form.maturityFxRateToKrw : "1"
+                    });
+                  }}
+                >
+                  {Object.entries(marketLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </div>
-            {needsTargetSelection && <span className="targetSelectHint">계좌를 먼저 선택해 주세요.</span>}
             <div className="searchField">
-              <input
-                name="assetName"
-                required
-                placeholder="자산명"
-                value={form.name}
-                onChange={(event) => onChange({ ...form, name: event.target.value })}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && form.name.trim().length >= 2 && !isSearchingTickers) {
-                    event.preventDefault();
-                    onSearchTicker();
-                  }
-                }}
-              />
+              <Field label="자산명" error={errors.name}>
+                <input
+                  name="assetName"
+                  placeholder="종목명이나 자산 이름"
+                  value={form.name}
+                  disabled={isLinkOnlyEdit}
+                  onChange={(event) => onChange({ ...form, name: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && form.name.trim().length >= 2 && !isSearchingTickers) {
+                      event.preventDefault();
+                      onSearchTicker();
+                    }
+                  }}
+                />
+              </Field>
               <button type="button" onClick={onSearchTicker} disabled={form.name.trim().length < 2 || isSearchingTickers}>
-                {isSearchingTickers ? "검색 중" : "검색"}
+                {isSearchingTickers ? "검색 중" : "종목 검색"}
               </button>
             </div>
             {tickerResults.length > 0 && (
@@ -3905,149 +3740,137 @@ function AssetFormView({
               </div>
             )}
             <div className="formGrid two">
-              <input
-                name="ticker"
-                placeholder="티커 예: AAPL, 005930.KS"
-                value={form.ticker}
-                onChange={(event) => onChange({ ...form, ticker: event.target.value.toUpperCase() })}
-              />
-              <input
-                name="currency"
-                placeholder="통화"
-                value={form.currency}
-                maxLength={3}
-                onChange={(event) => {
-                  const currency = event.target.value.toUpperCase();
-                  onChange({
-                    ...form,
-                    currency,
-                    maturityCurrency: form.type === "bond" ? currency : form.maturityCurrency
-                  });
-                }}
-              />
+              <Field label="티커 (시세 연결)" error={errors.ticker}>
+                <input
+                  name="ticker"
+                  placeholder="예: AAPL, 005930.KS"
+                  value={form.ticker}
+                  onChange={(event) => onChange({ ...form, ticker: event.target.value.toUpperCase() })}
+                />
+              </Field>
+              <Field label="통화" error={errors.currency}>
+                <input
+                  name="currency"
+                  value={form.currency}
+                  maxLength={3}
+                  onChange={(event) => {
+                    const currency = event.target.value.toUpperCase();
+                    onChange({
+                      ...form,
+                      currency,
+                      maturityCurrency: form.type === "bond" ? currency : form.maturityCurrency
+                    });
+                  }}
+                />
+              </Field>
             </div>
           </>
         )}
       </section>
 
-      <section className="formSection">
-        <div className="formStepHeader">
-          <span>3</span>
-          <div>
-            <strong>금액</strong>
-            <p>단가, 수량, 환율 기준을 입력합니다.</p>
+      {!isLinkOnlyEdit && (
+        <section className="formSection">
+          <div className="formStepHeader">
+            <span>3</span>
+            <div>
+              <strong>{isPurchaseLocked ? "현재가" : "금액"}</strong>
+              <p>{isPurchaseLocked ? "티커가 있으면 새로고침할 때 자동으로 바뀝니다." : "단가, 수량, 환율을 입력합니다."}</p>
+            </div>
           </div>
-        </div>
-        <div className="priceQuantityGrid">
-          {mode === "buy" && (
-	            <input
-	              inputMode="decimal"
-	              name="averageCost"
-	              placeholder="평균단가"
-	              value={form.averageCost}
-	              disabled={isLinkOnlyEdit}
-	              onChange={(event) => onChange({ ...form, averageCost: event.target.value })}
-	            />
-	          )}
-          <input
-            inputMode="decimal"
-            name={mode === "dividend" ? "dividendAmount" : mode === "sell" ? "sellPrice" : "currentValue"}
-	            placeholder={mode === "dividend" ? "배당금" : mode === "sell" ? "매도단가" : form.ticker || form.quantity ? "현재가" : "평가액"}
-	            value={form.currentValue}
-	            disabled={isLinkOnlyEdit}
-	            onChange={(event) => onChange({ ...form, currentValue: event.target.value })}
-	          />
-          {mode !== "dividend" && (
-            mode === "sell" ? (
-              <div className="sellQuantityControl">
+          <div className="priceQuantityGrid">
+            {mode === "buy" && !isPurchaseLocked && (
+              <Field label="매수 단가" error={errors.averageCost}>
                 <input
                   inputMode="decimal"
-                  name="quantity"
-                  placeholder="수량"
-                  max={selectedPosition?.quantity ?? undefined}
-                  value={form.quantity}
-                  disabled={isLinkOnlyEdit}
-                  onChange={(event) => onChange({ ...form, quantity: event.target.value })}
+                  name="averageCost"
+                  value={form.averageCost}
+                  onChange={(event) => onChange({ ...form, averageCost: event.target.value })}
                 />
-                <button
-                  className={isSellAllSelected ? "active" : ""}
-                  type="button"
-                  aria-pressed={isSellAllSelected}
-                  disabled={!canSellAll}
-                  title="보유 수량 전체를 매도 수량으로 입력"
-                  onClick={() => {
-                    if (sellAllQuantity !== null) {
-                      onChange({ ...form, quantity: quantityInputValue(sellAllQuantity) });
-                    }
-                  }}
-                >
-                  전량 매도
-                </button>
+              </Field>
+            )}
+            {mode !== "dividend" && !isPurchaseLocked && (
+              <div className={mode === "sell" ? "sellQuantityControl" : undefined}>
+                <Field label="수량" error={errors.quantity}>
+                  <input
+                    inputMode="decimal"
+                    name="quantity"
+                    value={form.quantity}
+                    onChange={(event) => onChange({ ...form, quantity: event.target.value })}
+                  />
+                </Field>
+                {mode === "sell" && (
+                  <button
+                    className={isSellAllSelected ? "active" : ""}
+                    type="button"
+                    aria-pressed={isSellAllSelected}
+                    disabled={!canSellAll}
+                    title="보유 수량 전체를 매도 수량으로 입력"
+                    onClick={() => {
+                      if (sellAllQuantity !== null) {
+                        onChange({ ...form, quantity: quantityInputValue(sellAllQuantity) });
+                      }
+                    }}
+                  >
+                    전량 매도
+                  </button>
+                )}
               </div>
-            ) : (
+            )}
+            <Field label={mode === "buy" && form.quantity && !isPurchaseLocked ? `${valueLabel} (비우면 매수 단가)` : valueLabel} error={errors.currentValue}>
               <input
                 inputMode="decimal"
-                name="quantity"
-                placeholder="수량"
-                value={form.quantity}
-                disabled={isLinkOnlyEdit}
-                onChange={(event) => onChange({ ...form, quantity: event.target.value })}
+                name={mode === "dividend" ? "dividendAmount" : mode === "sell" ? "sellPrice" : "currentValue"}
+                value={form.currentValue}
+                onChange={(event) => onChange({ ...form, currentValue: event.target.value })}
               />
-            )
-          )}
-        </div>
-        {form.currency === "USD" || form.market === "us" ? (
-          <div className="fxGrid">
-            <label>
-              매수 환율
-              <input
-                inputMode="decimal"
-                name="purchaseFxRateToKrw"
-                value={form.purchaseFxRateToKrw}
-                disabled={isLinkOnlyEdit}
-                onChange={(event) => onChange({ ...form, purchaseFxRateToKrw: event.target.value })}
-              />
-            </label>
-            <label>
-              {fxRateLabel}
-              <input
-                inputMode="decimal"
-                name="fxRateToKrw"
-                value={form.fxRateToKrw}
-                onChange={(event) => onChange({ ...form, fxRateToKrw: event.target.value })}
-              />
-            </label>
-            <span>{fxRateHelp}</span>
+            </Field>
           </div>
-        ) : form.currency !== "KRW" || form.market === "other" ? (
-          <input
-            inputMode="decimal"
-            name="fxRateToKrw"
-            placeholder="원화 환율"
-            value={form.fxRateToKrw}
-            onChange={(event) => onChange({ ...form, fxRateToKrw: event.target.value })}
-          />
-        ) : null}
-      </section>
+          {hasForeignCurrency && (
+            <>
+              <div className="formGrid equal">
+                {mode === "buy" && !isPurchaseLocked && (
+                  <Field label="매수 환율" error={errors.purchaseFxRateToKrw}>
+                    <input
+                      inputMode="decimal"
+                      name="purchaseFxRateToKrw"
+                      value={form.purchaseFxRateToKrw}
+                      onChange={(event) => onChange({ ...form, purchaseFxRateToKrw: event.target.value })}
+                    />
+                  </Field>
+                )}
+                <Field label={fxRateLabel} error={errors.fxRateToKrw}>
+                  <input
+                    inputMode="decimal"
+                    name="fxRateToKrw"
+                    value={form.fxRateToKrw}
+                    onChange={(event) => onChange({ ...form, fxRateToKrw: event.target.value })}
+                  />
+                </Field>
+              </div>
+              {form.currency === "USD" && <p className="fieldHelp">{fxRateHelp}</p>}
+            </>
+          )}
+        </section>
+      )}
 
       <section className="formSection">
         <div className="formStepHeader">
           <span>4</span>
           <div>
-            <strong>조건</strong>
-            <p>거래일, 매도 제한, 만기, 메모를 정리합니다.</p>
+            <strong>{isAssetEdit ? "매도 제한과 메모" : "날짜와 조건"}</strong>
+            <p>{mode === "buy" ? "바로 팔 수 없는 자산이면 매도 제한을 켭니다." : "거래한 날짜를 입력합니다."}</p>
           </div>
         </div>
-        <label className="dateInput">
-          {mode === "sell" ? "매도일" : mode === "dividend" ? "배당일" : "매수일"}
-          <input
-            name="valuationDate"
-	            type="date"
-	            value={form.valuationDate}
-	            disabled={isLinkOnlyEdit}
-	            onChange={(event) => onChange({ ...form, valuationDate: event.target.value })}
-	          />
-        </label>
+        {!isLinkOnlyEdit && !isPurchaseLocked && (
+          <Field label={mode === "sell" ? "매도일" : mode === "dividend" ? "배당일" : "매수일"} error={errors.valuationDate}>
+            <input
+              name="valuationDate"
+              type="date"
+              value={form.valuationDate}
+              onChange={(event) => onChange({ ...form, valuationDate: event.target.value })}
+            />
+          </Field>
+        )}
         {mode === "dividend" && (
           <label className="toggleRow">
             <input
@@ -4063,10 +3886,10 @@ function AssetFormView({
           <>
             <label className="toggleRow">
               <input
-	                type="checkbox"
-	                name="isSaleRestricted"
-	                checked={form.isSaleRestricted}
-	                onChange={(event) =>
+                type="checkbox"
+                name="isSaleRestricted"
+                checked={form.isSaleRestricted}
+                onChange={(event) =>
                   onChange({
                     ...form,
                     isSaleRestricted: event.target.checked,
@@ -4077,17 +3900,16 @@ function AssetFormView({
               <span>매도 제한</span>
             </label>
             {form.isSaleRestricted && (
-              <label className="dateInput">
-                매도 가능일
+              <Field label="매도 가능일" error={errors.liquidFrom}>
                 <input
                   name="liquidFrom"
                   type="date"
                   value={form.liquidFrom}
                   onChange={(event) => onChange({ ...form, liquidFrom: event.target.value })}
                 />
-              </label>
+              </Field>
             )}
-            {form.type === "bond" && (
+            {form.type === "bond" && !isLinkOnlyEdit && (
               <div className="maturityPanel">
                 <label className="toggleRow">
                   <input
@@ -4098,37 +3920,39 @@ function AssetFormView({
                   />
                   <span>만기 자동 현금 전환</span>
                 </label>
-                <label className="dateInput">
-                  만기일
+                <Field label="만기일" error={errors.maturityDate}>
                   <input
                     name="maturityDate"
                     type="date"
                     value={form.maturityDate}
                     onChange={(event) => onChange({ ...form, maturityDate: event.target.value })}
                   />
-                </label>
+                </Field>
                 <div className="priceQuantityGrid">
-                  <input
-                    inputMode="decimal"
-                    name="maturityAmount"
-                    placeholder="만기 상환금액"
-                    value={form.maturityAmount}
-                    onChange={(event) => onChange({ ...form, maturityAmount: event.target.value })}
-                  />
-                  <input
-                    name="maturityCurrency"
-                    placeholder="상환 통화"
-                    maxLength={3}
-                    value={form.maturityCurrency}
-                    onChange={(event) => onChange({ ...form, maturityCurrency: event.target.value.toUpperCase() })}
-                  />
-                  <input
-                    inputMode="decimal"
-                    name="maturityFxRateToKrw"
-                    placeholder="상환 환율"
-                    value={form.maturityFxRateToKrw}
-                    onChange={(event) => onChange({ ...form, maturityFxRateToKrw: event.target.value })}
-                  />
+                  <Field label="만기 상환금액" error={errors.maturityAmount}>
+                    <input
+                      inputMode="decimal"
+                      name="maturityAmount"
+                      value={form.maturityAmount}
+                      onChange={(event) => onChange({ ...form, maturityAmount: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="상환 통화">
+                    <input
+                      name="maturityCurrency"
+                      maxLength={3}
+                      value={form.maturityCurrency}
+                      onChange={(event) => onChange({ ...form, maturityCurrency: event.target.value.toUpperCase() })}
+                    />
+                  </Field>
+                  <Field label="상환 환율" error={errors.maturityFxRateToKrw}>
+                    <input
+                      inputMode="decimal"
+                      name="maturityFxRateToKrw"
+                      value={form.maturityFxRateToKrw}
+                      onChange={(event) => onChange({ ...form, maturityFxRateToKrw: event.target.value })}
+                    />
+                  </Field>
                 </div>
                 <div className="tradePreview compact">
                   <span>예상 만기 상환 {formatNativeAmount(toNumberOrNull(numericForm.maturityAmount) ?? 0, form.maturityCurrency || form.currency)}</span>
@@ -4138,26 +3962,59 @@ function AssetFormView({
             )}
           </>
         )}
-        <textarea
-          name="notes"
-          placeholder="메모"
-          value={form.notes}
-          disabled={isLinkOnlyEdit}
-          onChange={(event) => onChange({ ...form, notes: event.target.value })}
-        />
+        {!isLinkOnlyEdit && (
+          <Field label="메모">
+            <textarea name="notes" value={form.notes} onChange={(event) => onChange({ ...form, notes: event.target.value })} />
+          </Field>
+        )}
       </section>
 
-      <TradeSaveSummary
-        mode={mode}
-        form={numericForm}
-        selectedPosition={selectedPosition}
-        estimatedSellGain={estimatedSale?.gainKrw ?? null}
-        estimatedSellRate={estimatedSale?.rate ?? null}
-        estimatedDividendKrw={estimatedDividend * fxRate}
-      />
+      {isPurchaseLocked && (
+        <section className="formSection">
+          <div className="formStepHeader">
+            <span>5</span>
+            <div>
+              <strong>매수 기록 {purchases.length.toLocaleString("ko-KR")}건</strong>
+              <p>수량, 매수 단가, 매수일, 매수 환율은 매수 기록에서 고칩니다.</p>
+            </div>
+          </div>
+          <ul className="purchaseList">
+            {purchases.map((purchase) => (
+              <li key={purchase.id}>
+                <span>
+                  {purchase.transactionDate}
+                  {purchase.quantity !== null ? ` · ${formatQuantity(purchase.quantity)}주` : ""}
+                  {purchase.price !== null ? ` · ${formatNativeAmount(purchase.price, purchase.currency)}` : ""}
+                </span>
+                <button className="textButton" type="button" onClick={() => onEditPurchase(purchase)}>
+                  기록 수정
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {!isAssetEdit && (
+        <TradeSaveSummary
+          mode={mode}
+          form={numericForm}
+          selectedPosition={selectedPosition}
+          estimatedSellGain={estimatedSale?.gainKrw ?? null}
+          estimatedSellRate={estimatedSale?.rate ?? null}
+          estimatedDividendKrw={estimatedDividend * fxRate}
+        />
+      )}
+      <FormError message={errors.assetForm} />
       <button type="submit" disabled={!accounts.length || isSaving || isLoadingFx}>
-        <Plus size={18} />
-        {isSaving ? "저장 중" : isLoadingFx ? "환율 조회 중" : `${transactionLabels[mode]} 저장`}
+        {!isAssetEdit && !isTransactionEdit && <Plus size={18} />}
+        {isSaving
+          ? "저장 중"
+          : isLoadingFx
+            ? "환율 조회 중"
+            : isAssetEdit
+              ? "자산 정보 저장"
+              : `${transactionLabels[mode]} ${isTransactionEdit ? "기록 수정" : "등록"}`}
       </button>
     </form>
   );
@@ -4327,13 +4184,8 @@ function TransactionList({
       <div className="transactionList">
         {filteredTransactions.length === 0 && <span className="emptyText">선택한 조건의 거래가 없습니다.</span>}
         {visibleTransactions.map((transaction) => {
-          const income = transaction.transactionType === "dividend" ? transaction.dividendIncomeKrw : transaction.realizedGainKrw;
-          const displayAmount =
-            transaction.transactionType === "buy"
-              ? formatKrw((transaction.amount ?? 0) * transaction.fxRateToKrw)
-              : transaction.transactionType === "deposit"
-                ? formatSignedKrw((transaction.amount ?? 0) * transaction.fxRateToKrw)
-                : formatSignedKrw(income);
+          const amountKrw = nativeTransactionAmount(transaction) * transaction.fxRateToKrw;
+          const displayAmount = transaction.transactionType === "deposit" ? formatSignedKrw(amountKrw) : formatKrw(amountKrw);
           const assetName = transaction.assetName ?? (transaction.transactionType === "deposit" ? "현금" : "자산");
           const isZeroTrade = isZeroQuantityTrade(transaction);
           return (
@@ -4346,10 +4198,16 @@ function TransactionList({
                 <span>
                   {transaction.transactionDate} · {transaction.accountName}
                   {transaction.quantity !== null ? ` · ${transaction.quantity.toLocaleString("ko-KR")}주` : ""}
-                  {transaction.transactionType === "buy" && income !== 0 ? ` · 환차익 ${formatSignedKrw(income)}` : ""}
                 </span>
               </div>
-              <b className={gainClass(transaction.transactionType === "buy" ? 0 : income)}>{displayAmount}</b>
+              <div className="transactionAmount">
+                <b>{displayAmount}</b>
+                {transaction.realizedGainKrw !== 0 && (
+                  <small className={gainClass(transaction.realizedGainKrw)}>
+                    {transaction.transactionType === "buy" ? "환차익" : "실현손익"} {formatSignedKrw(transaction.realizedGainKrw)}
+                  </small>
+                )}
+              </div>
               <div className="rowActions">
                 {transaction.transactionType !== "maturity" && transaction.transactionType !== "deposit" && (
                   <button type="button" onClick={() => onEdit(transaction)} aria-label="거래 수정">
@@ -4406,7 +4264,15 @@ function historyRangeDays(range: string) {
   }
 }
 
-const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }: { points: HistoryPoint[]; isUpdating?: boolean }) {
+const TimelineChart = memo(function TimelineChart({
+  points,
+  basisDate,
+  isUpdating = false
+}: {
+  points: HistoryPoint[];
+  basisDate: string;
+  isUpdating?: boolean;
+}) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const width = 340;
@@ -4426,20 +4292,29 @@ const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }
     const totalPoints = points.map((point, index) => [toX(index), toY(point.totalValueKrw)]);
     const liquidPoints = points.map((point, index) => [toX(index), toY(point.liquidValueKrw)]);
 
+    const todayIndex = points.filter((point) => point.date <= today).length - 1;
+    const hasFuture = todayIndex >= 0 && todayIndex < points.length - 1;
+    const pastEnd = hasFuture ? todayIndex + 1 : points.length;
+    const toLine = (line: number[][]) => line.map(([x, y]) => `${x},${y}`).join(" ");
+
     return {
       yTicks,
       xStep,
       toX,
       toY,
-      totalLine: totalPoints.map(([x, y]) => `${x},${y}`).join(" "),
-      liquidLine: liquidPoints.map(([x, y]) => `${x},${y}`).join(" "),
-      totalArea: areaPoints(totalPoints, chartBottom),
-      liquidArea: areaPoints(liquidPoints, chartBottom),
-      latest: points[points.length - 1],
+      totalLine: toLine(totalPoints.slice(0, pastEnd)),
+      liquidLine: toLine(liquidPoints.slice(0, pastEnd)),
+      futureTotalLine: hasFuture ? toLine(totalPoints.slice(todayIndex)) : "",
+      futureLiquidLine: hasFuture ? toLine(liquidPoints.slice(todayIndex)) : "",
+      todayX: hasFuture ? toX(todayIndex) : null,
+      totalArea: areaPoints(totalPoints.slice(0, pastEnd), chartBottom),
+      liquidArea: areaPoints(liquidPoints.slice(0, pastEnd), chartBottom),
+      legendPoint: points.filter((point) => point.date <= basisDate).at(-1) ?? points[points.length - 1],
       axisPoints: chartAxisPoints(points)
     };
-  }, [chartBottom, leftPadding, rightPadding, topPadding, width, points]);
-  const { yTicks, xStep, toX, toY, totalLine, liquidLine, totalArea, liquidArea, latest, axisPoints } = chartData;
+  }, [chartBottom, leftPadding, rightPadding, topPadding, width, points, basisDate]);
+  const { yTicks, xStep, toX, toY, totalLine, liquidLine, futureTotalLine, futureLiquidLine, todayX, totalArea, liquidArea, legendPoint, axisPoints } =
+    chartData;
   const activePoint = activeIndex === null ? null : points[activeIndex];
   const activeX = activeIndex === null ? 0 : toX(activeIndex);
   const labelX = activeX > width / 2 ? activeX - 120 : activeX + 8;
@@ -4530,6 +4405,16 @@ const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }
         {points.length > 1 && <polygon points={liquidArea} className="liquidArea" />}
         <polyline points={totalLine} className="totalLine" vectorEffect="non-scaling-stroke" />
         <polyline points={liquidLine} className="liquidLine" vectorEffect="non-scaling-stroke" />
+        {todayX !== null && (
+          <g className="chartFuture">
+            <polyline points={futureTotalLine} className="totalLine" vectorEffect="non-scaling-stroke" />
+            <polyline points={futureLiquidLine} className="liquidLine" vectorEffect="non-scaling-stroke" />
+            <line x1={todayX} x2={todayX} y1={topPadding} y2={chartBottom} vectorEffect="non-scaling-stroke" />
+            <text x={todayX} y={topPadding - 5} textAnchor="middle">
+              오늘
+            </text>
+          </g>
+        )}
         {markerIndexes.map((index) => {
           const point = points[index];
           return <circle className="chartMarker" key={point.date} cx={toX(index)} cy={toY(point.liquidValueKrw)} r="1.7" />;
@@ -4542,6 +4427,7 @@ const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }
             <rect x={labelX} y="12" width="112" height="72" rx="8" />
             <text className="tooltipDate" x={labelX + 9} y="29">
               {formatDisplayDate(activePoint.date)}
+              {activePoint.date > today ? " 예상" : ""}
             </text>
             <text x={labelX + 9} y="47">
               전체 {compactKrw(activePoint.totalValueKrw)}
@@ -4550,7 +4436,7 @@ const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }
               현금화 {compactKrw(activePoint.liquidValueKrw)}
             </text>
             <text x={labelX + 9} y="77">
-              수익 {compactSignedKrw(activePoint.totalIncomeKrw ?? activePoint.gainKrw)}
+              손익 {compactSignedKrw(activePoint.totalIncomeKrw ?? activePoint.gainKrw)}
             </text>
           </g>
         )}
@@ -4563,16 +4449,16 @@ const TimelineChart = memo(function TimelineChart({ points, isUpdating = false }
         ))}
       </div>
       <div className="chartLegend">
+        <span>{formatDisplayDate(legendPoint.date)} 기준</span>
         <span>
-          <i className="legendTotal" /> 전체 {compactKrw(latest?.totalValueKrw ?? 0)}
+          <i className="legendTotal" /> 전체 {compactKrw(legendPoint.totalValueKrw)}
         </span>
         <span>
-          <i className="legendLiquid" /> 현금화 {compactKrw(latest?.liquidValueKrw ?? 0)}
+          <i className="legendLiquid" /> 현금화 가능 {compactKrw(legendPoint.liquidValueKrw)}
         </span>
-        <span>
-          수익 {compactSignedKrw(latest?.totalIncomeKrw ?? latest?.gainKrw ?? 0)}
-        </span>
+        <span>누적 손익 {compactSignedKrw(legendPoint.totalIncomeKrw ?? legendPoint.gainKrw)}</span>
       </div>
+      {todayX !== null && <p className="chartNote">점선은 지금 자산이 그대로라고 가정하고 제한 해제일만 반영한 예상입니다.</p>}
     </div>
   );
 });
@@ -4763,8 +4649,8 @@ function AllocationAnalysis({
                   groupShareLabel="분류 내"
                   variant="compact"
                   currencyView={currencyView}
-                  amountFormatter={formatKrwThousands}
-                  signedAmountFormatter={formatSignedKrwThousands}
+                  amountFormatter={compactKrw}
+                  signedAmountFormatter={compactSignedKrw}
                 />
               )}
             </div>
@@ -5085,7 +4971,7 @@ function performanceRows(assets: AssetValuation[], direction: "top" | "bottom"):
     assets.filter((asset) => asset.valueKrw > 0 && asset.costKrw > 0),
     assets.reduce((sum, asset) => sum + Math.max(0, asset.valueKrw), 0),
     assets.reduce((sum, asset) => sum + Math.max(0, asset.valueKrw), 0)
-  ).filter((asset) => asset.gainRate !== null);
+  ).filter((asset) => asset.gainRate !== null && (direction === "top" ? asset.gainRate > 0 : asset.gainRate < 0));
 
   return rows
     .sort((a, b) => (direction === "top" ? (b.gainRate ?? 0) - (a.gainRate ?? 0) : (a.gainRate ?? 0) - (b.gainRate ?? 0)))
@@ -5521,7 +5407,7 @@ function dashboardRiskInsights(
   }
 
   const worst = bottomPerformers[0];
-  if (worst && (worst.gainRate ?? 0) < 0) {
+  if (worst) {
     insights.push({
       title: "손실 종목 확인",
       detail: `${worst.label} 수익률 ${formatPercent(worst.gainRate)} · 손익 ${compactSignedKrw(worst.gainKrw)}`,
@@ -5540,16 +5426,8 @@ function dashboardRiskInsights(
   if (!monthPoint) {
     insights.push({
       title: "기간 비교 데이터 부족",
-      detail: "1개월 전 기준점이 없어 최근 변화 일부를 계산하지 못했습니다.",
+      detail: "한 달 전 기록이 없어 최근 변화 일부를 계산하지 못했습니다.",
       tone: "neutral"
-    });
-  }
-
-  if (summary.lockedValueKrw > 0) {
-    insights.push({
-      title: "현금화 제한",
-      detail: `총 ${compactKrw(summary.lockedValueKrw)}이 계좌 또는 자산 제한 상태입니다.`,
-      tone: "warning"
     });
   }
 
@@ -5562,13 +5440,6 @@ function dashboardRiskInsights(
   }
 
   return insights.slice(0, 5);
-}
-
-function liquidityDashboardColor(key: string) {
-  if (key === "liquid") return "var(--positive)";
-  if (key === "account-locked") return "var(--warning)";
-  if (key === "asset-locked") return "#6d7782";
-  return "";
 }
 
 function AccountBreakdownList({
@@ -5612,8 +5483,8 @@ function AccountBreakdownList({
                 details={details}
                 groupShareLabel="계좌 내"
                 currencyView={currencyView}
-                amountFormatter={formatKrwThousands}
-                signedAmountFormatter={formatSignedKrwThousands}
+                amountFormatter={compactKrw}
+                signedAmountFormatter={compactSignedKrw}
               />
             )}
           </div>
@@ -5691,30 +5562,10 @@ function overviewRealizedMetricDisplay(
   };
 }
 
-function overviewHeroIncomeText(summary: Summary | null) {
-  if (!summary) {
-    return `평가수익률 ${formatPercent(null)} · 총수익 ${compactSignedKrw(0)} · 평가 ${compactSignedKrw(0)} · 실현 ${compactSignedKrw(0)}`;
-  }
-
-  const parts = [
-    `평가수익률 ${formatPercent(summary.totalGainRate)}`,
-    `총수익 ${compactSignedKrw(summary.totalIncomeKrw)}`,
-    `평가 ${compactSignedKrw(summary.unrealizedGainKrw)}`,
-    `실현 ${compactSignedKrw(summary.realizedGainKrw)}`
-  ];
-
-  if (summary.dividendIncomeKrw !== 0) {
-    parts.push(`배당 ${compactSignedKrw(summary.dividendIncomeKrw)}`);
-  }
-
-  return parts.join(" · ");
-}
-
 function overviewTotalIncomeDetail(summary: Summary | null) {
   if (!summary) return "데이터 대기 중";
 
   const parts = [
-    `평가수익률 ${formatPercent(summary.totalGainRate)}`,
     `평가 ${compactSignedKrw(summary.unrealizedGainKrw)}`,
     `실현 ${compactSignedKrw(summary.realizedGainKrw)}`
   ];
@@ -5753,16 +5604,6 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
   const unrealizedCurrencyBreakdown = buildOverviewCurrencyBreakdown(summary.assets, summary.totalValueKrw, summary.totalCostKrw);
   const realizedCurrencyBreakdown = buildRealizedCurrencyBreakdown(transactionsToDate);
 
-  details.set("total-assets", {
-    key: "total-assets",
-    title: "총자산 구성",
-    totalKrw: summary.totalValueKrw,
-    basisDate,
-    format: "money",
-    rows: assetDetailRows(assets, "value"),
-    emptyText: "표시할 보유 자산이 없습니다.",
-    note: "보유 자산의 평가금액 합계입니다."
-  });
   details.set("total-cost", {
     key: "total-cost",
     title: "총 원금 구성",
@@ -5795,7 +5636,7 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
   });
   details.set("total-income", {
     key: "total-income",
-    title: "총수익 구성",
+    title: "누적 손익 구성",
     totalKrw: summary.totalIncomeKrw,
     basisDate,
     format: "signed",
@@ -5809,7 +5650,7 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
       },
       {
         id: "total-income-realized",
-        label: "차익실현",
+        label: "실현손익",
         meta: `${realizedTransactions.length.toLocaleString("ko-KR")}건 거래 기준`,
         amountKrw: roundMetricAmount(summary.realizedGainKrw),
         tone: metricTone(summary.realizedGainKrw)
@@ -5823,7 +5664,7 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
       }
     ],
     emptyText: "표시할 수익 구성 내역이 없습니다.",
-    note: "평가손익, 차익실현, 배당수익을 합산합니다."
+    note: "평가손익, 실현손익, 배당수익을 합산합니다. 이미 판 종목의 손익도 포함합니다."
   });
   details.set("unrealized", {
     key: "unrealized",
@@ -5839,12 +5680,12 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
   });
   details.set("realized", {
     key: "realized",
-    title: "차익실현 내역",
+    title: "실현손익 내역",
     totalKrw: summary.realizedGainKrw,
     basisDate,
     format: "signed",
     rows: realizedGainMetricDetailRows(realizedTransactions),
-    emptyText: "차익실현 거래가 없습니다.",
+    emptyText: "실현손익이 있는 거래가 없습니다.",
     note: "매도 총액에서 기존 원가를 차감한 실현손익과, 매수에 쓴 외화 현금의 환차익입니다.",
     summaryItems: realizedMetricSummaryItems(realizedCurrencyBreakdown),
     groupRowsByTone: true
@@ -5954,7 +5795,7 @@ function buildSimulationMetricDetails(
 function unrealizedMetricSummaryItems(summary: Summary, breakdown: OverviewCurrencyBreakdown): MetricDetailRowDetail[] {
   const items: MetricDetailRowDetail[] = [
     {
-      label: "평가수익률",
+      label: "보유 종목 수익률",
       value: formatPercent(summary.totalGainRate),
       tone: metricTone(summary.unrealizedGainKrw),
       toneValue: summary.unrealizedGainKrw
@@ -6490,7 +6331,7 @@ function MetricDetailPanel({
       )}
 
       {isRealizedDetail && (
-        <div className="metricDetailCurrencyNote" aria-label="차익실현 표시 기준">
+        <div className="metricDetailCurrencyNote" aria-label="실현손익 표시 기준">
           <small>
             {realizedGainCurrencyView === "native"
               ? "메인 통화별 보기 기준입니다. USD 거래는 달러 기준, 원화 거래는 원화 기준으로 표시합니다."
@@ -7556,8 +7397,8 @@ function numericAssetForm(mode: TransactionMode, form: AssetForm) {
   const hasFxRate = form.currency !== "KRW" || form.market === "other";
 
   return normalizeNumberFields(form, {
-    ...(mode === "buy" && { averageCost: "평균단가" }),
-    currentValue: mode === "sell" ? "매도단가" : mode === "dividend" ? "배당금" : "현재가·평가액",
+    ...(mode === "buy" && { averageCost: "매수 단가" }),
+    currentValue: mode === "sell" ? "매도 단가" : mode === "dividend" ? "배당금" : "현재가·평가액",
     ...(mode !== "dividend" && { quantity: "수량" }),
     ...(mode === "buy" && hasFxRate && { purchaseFxRateToKrw: "매수 환율" }),
     ...(hasFxRate && { fxRateToKrw: "환율" }),
@@ -7565,10 +7406,38 @@ function numericAssetForm(mode: TransactionMode, form: AssetForm) {
   });
 }
 
-function isUsdRateMissing(mode: TransactionMode, form: AssetForm) {
-  if (form.currency !== "USD") return false;
-  const rates = mode === "buy" ? [form.purchaseFxRateToKrw, form.fxRateToKrw] : [form.fxRateToKrw];
-  return rates.some((rate) => Number(rate) <= 1);
+function checkAssetForm(mode: TransactionMode, input: AssetForm, isPurchaseLocked: boolean) {
+  const { form, errors: numberErrors } = numericAssetForm(mode, input);
+  const errors: FieldErrors = {};
+  const require = (field: keyof AssetForm, isValid: boolean, message: string) => {
+    if (!isValid) errors[field] = message;
+  };
+  const isPositive = (value: string) => Number(value) > 0;
+
+  require("valuationDate", Boolean(form.valuationDate), "날짜를 입력해 주세요.");
+  if (form.currency === "USD") require("fxRateToKrw", Number(form.fxRateToKrw) > 1, "환율을 입력해 주세요.");
+
+  if (mode !== "buy") {
+    require("positionKey", Boolean(form.positionKey), "보유 자산을 선택해 주세요.");
+    require("currentValue", isPositive(form.currentValue), mode === "sell" ? "매도 단가를 입력해 주세요." : "배당금을 입력해 주세요.");
+    if (mode === "sell") require("quantity", isPositive(form.quantity), "매도 수량을 입력해 주세요.");
+    return { form, errors: { ...errors, ...numberErrors } };
+  }
+
+  require("accountId", Boolean(form.accountId), "계좌를 선택해 주세요.");
+  require("name", Boolean(form.name.trim()), "자산명을 입력해 주세요.");
+  require("currency", form.currency.length === 3, "통화를 세 글자로 입력해 주세요. 예: KRW");
+  if (form.isSaleRestricted) require("liquidFrom", Boolean(form.liquidFrom), "매도 가능일을 입력해 주세요.");
+  if (!isPurchaseLocked) {
+    if (form.currency === "USD") require("purchaseFxRateToKrw", Number(form.purchaseFxRateToKrw) > 1, "매수 환율을 입력해 주세요.");
+    if (form.type === "stock" || form.type === "dividend" || form.quantity !== "" || form.averageCost !== "") {
+      require("averageCost", form.averageCost !== "", "매수 단가를 입력해 주세요.");
+      require("quantity", isPositive(form.quantity), "수량을 입력해 주세요.");
+    } else {
+      require("currentValue", form.currentValue !== "", "평가액을 입력해 주세요.");
+    }
+  }
+  return { form, errors: { ...errors, ...numberErrors } };
 }
 
 function assetPayload(form: AssetForm) {
@@ -7649,18 +7518,6 @@ function buyTransactionPayload(form: AssetForm) {
     autoConvertOnMaturity: payload.autoConvertOnMaturity,
     notes: payload.notes
   };
-}
-
-function targetSelectionMessage(mode: TransactionMode, form: AssetForm) {
-  if (mode === "buy" && !form.accountId) {
-    return "계좌를 선택해 주세요.";
-  }
-
-  if (mode !== "buy" && !form.positionKey) {
-    return "보유 자산을 선택해 주세요.";
-  }
-
-  return "";
 }
 
 function sellTransactionPayload(form: AssetForm) {
@@ -7851,21 +7708,6 @@ function formatNullableFxRate(value: number | null) {
   return value === null ? "-" : formatFxRate(value);
 }
 
-function formatKrwThousands(value: number) {
-  if (Math.abs(value) < 1000) {
-    return formatKrw(value);
-  }
-
-  const sign = value < 0 ? "-" : "";
-  const thousands = Math.round(Math.abs(value) / 1000);
-  return `${sign}₩${thousands.toLocaleString("ko-KR")}k`;
-}
-
-function formatSignedKrwThousands(value: number) {
-  if (value > 0) return `+${formatKrwThousands(value)}`;
-  return formatKrwThousands(value);
-}
-
 function formatUsd(value: number) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -7921,17 +7763,12 @@ function formatDisplayDate(value: string) {
   return `${year}.${month}.${day}`;
 }
 
-function formatDisplayDateTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat("ko-KR", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit"
-  }).format(date);
+function priceAgeText(value: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(value)) / 60_000);
+  if (minutes < 1) return "방금 받은 시세";
+  if (minutes < 60) return `${minutes}분 전 시세`;
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}시간 전 시세`;
+  return `${Math.floor(minutes / (60 * 24))}일 전 시세`;
 }
 
 function formatDisplayMonth(value: string) {

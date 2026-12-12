@@ -116,6 +116,20 @@ export async function fetchUsdKrwRate(date?: string): Promise<FxQuote> {
   return { rate: quote.price, date: quote.date };
 }
 
+/**
+ * First day whose history still has to be fetched: the start of the first long gap since the asset was held,
+ * or else the last stored day, which may hold a price saved before that day's close.
+ */
+export function historyFetchStart(firstDate: string, storedDates: string[], endDate: string): string {
+  const longestHolidayDays = 10;
+  let previous = firstDate;
+  for (const date of [...storedDates.filter((item) => item > firstDate && item < endDate).sort(), endDate]) {
+    if ((Date.parse(date) - Date.parse(previous)) / 86_400_000 > longestHolidayDays) return previous;
+    if (date < endDate) previous = date;
+  }
+  return previous;
+}
+
 export async function fetchHistoricalQuotes(
   asset: Pick<AssetWithAccount, "ticker" | "market" | "currency">,
   startDate: string,

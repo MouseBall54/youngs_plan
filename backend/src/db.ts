@@ -65,6 +65,7 @@ const accountColumns = `
   liquidity_restricted AS "liquidityRestricted",
   liquidity_unlock_date::text AS "liquidityUnlockDate",
   liquidity_restriction_reason AS "liquidityRestrictionReason",
+  archived_at AS "archivedAt",
   created_at AS "createdAt"
 `;
 const assetColumns = `
@@ -240,6 +241,22 @@ export async function updateAccount(id: string, input: AccountMutationInput): Pr
   } finally {
     client.release();
   }
+}
+
+/** Archived accounts leave the pickers but keep their trades and realized gains. */
+export async function setAccountArchived(id: string, archived: boolean): Promise<Account | null> {
+  if (archived) {
+    const held = await pool.query(
+      "SELECT 1 FROM asset_items WHERE account_id = $1 AND COALESCE(quantity, current_value, 0) > 0 LIMIT 1",
+      [id]
+    );
+    if ((held.rowCount ?? 0) > 0) throw new Error("보유 자산이나 현금이 남아 있는 계좌는 보관할 수 없습니다.");
+  }
+  const result = await pool.query<Account>(
+    `UPDATE asset_accounts SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1 RETURNING ${accountColumns}`,
+    [id, archived]
+  );
+  return result.rows[0] ?? null;
 }
 
 export async function deleteAccount(id: string): Promise<boolean> {

@@ -1,6 +1,7 @@
 import "./env.js";
 import cors from "cors";
 import express from "express";
+import pg from "pg";
 import { z } from "zod";
 import {
   CashShortageError,
@@ -29,6 +30,7 @@ import {
   markAssetPriceError,
   processMaturedBonds,
   saveDashboardSnapshot,
+  setAccountArchived,
   transactionTotalsByDate,
   transactionTotalsUntil,
   updateAccount,
@@ -40,7 +42,8 @@ import {
   upsertFxRateHistory
 } from "./db.js";
 import { koreanDateString } from "./date.js";
-import { fetchHistoricalQuotes, fetchLatestQuote, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
+import { validationMessage } from "./validation.js";
+import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
 import type { AssetWithAccount, DashboardData } from "./types.js";
 import type { HistoricalValuationData } from "./valuation.js";
 import { buildProjectionHistory, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
@@ -250,7 +253,22 @@ app.put("/api/accounts/:id", async (req, res, next) => {
     const input = accountSchema.parse(req.body);
     const account = await updateAccount(req.params.id, input);
     if (!account) {
-      res.status(404).json({ message: "Account not found" });
+      res.status(404).json({ message: "계좌를 찾을 수 없습니다." });
+      return;
+    }
+    await dataChanged();
+    res.json(account);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/accounts/:id/archive", async (req, res, next) => {
+  try {
+    const { archived } = z.object({ archived: z.boolean() }).parse(req.body);
+    const account = await setAccountArchived(req.params.id, archived);
+    if (!account) {
+      res.status(404).json({ message: "계좌를 찾을 수 없습니다." });
       return;
     }
     await dataChanged();
@@ -264,7 +282,7 @@ app.delete("/api/accounts/:id", async (req, res, next) => {
   try {
     const deleted = await deleteAccount(req.params.id);
     if (!deleted) {
-      res.status(404).json({ message: "Account not found" });
+      res.status(404).json({ message: "계좌를 찾을 수 없습니다." });
       return;
     }
     await dataChanged();
@@ -310,7 +328,7 @@ app.put("/api/assets/:id", async (req, res, next) => {
     const input = assetSchema.parse(req.body);
     const asset = await updateAsset({ id: req.params.id, ...input }, cashOptionsSchema.parse(req.body));
     if (!asset) {
-      res.status(404).json({ message: "Asset not found" });
+      res.status(404).json({ message: "자산을 찾을 수 없습니다." });
       return;
     }
     await dataChanged();
@@ -324,7 +342,7 @@ app.delete("/api/assets/:id", async (req, res, next) => {
   try {
     const deleted = await deleteAsset(req.params.id);
     if (!deleted) {
-      res.status(404).json({ message: "Asset not found" });
+      res.status(404).json({ message: "자산을 찾을 수 없습니다." });
       return;
     }
     await dataChanged();
@@ -359,7 +377,7 @@ app.put("/api/transactions/:id", async (req, res, next) => {
     const input = { ...transactionSchema.parse(req.body), ...cashOptionsSchema.parse(req.body) };
     const transaction = await updateTransaction(req.params.id, input);
     if (!transaction) {
-      res.status(404).json({ message: "Transaction not found" });
+      res.status(404).json({ message: "거래를 찾을 수 없습니다." });
       return;
     }
     await dataChanged();
@@ -373,7 +391,7 @@ app.delete("/api/transactions/:id", async (req, res, next) => {
   try {
     const deleted = await deleteTransaction(req.params.id, { externalDeposit: req.query.externalDeposit === "true" });
     if (!deleted) {
-      res.status(404).json({ message: "Transaction not found" });
+      res.status(404).json({ message: "거래를 찾을 수 없습니다." });
       return;
     }
     await dataChanged();
@@ -405,7 +423,7 @@ app.put("/api/simulation/incomes/:id", async (req, res, next) => {
     const input = simulationIncomeSchema.parse(req.body);
     const income = await updateSimulationIncome(req.params.id, input);
     if (!income) {
-      res.status(404).json({ message: "Simulation income not found" });
+      res.status(404).json({ message: "예상 수입을 찾을 수 없습니다." });
       return;
     }
     res.json(income);
@@ -418,7 +436,7 @@ app.delete("/api/simulation/incomes/:id", async (req, res, next) => {
   try {
     const deleted = await deleteSimulationIncome(req.params.id);
     if (!deleted) {
-      res.status(404).json({ message: "Simulation income not found" });
+      res.status(404).json({ message: "예상 수입을 찾을 수 없습니다." });
       return;
     }
     res.status(204).send();
@@ -463,9 +481,14 @@ app.post("/api/prices/refresh", async (_req, res, next) => {
       });
     }
 
+    await fillPriceHistory();
+
+    const quotes = new Map<string, ReturnType<typeof fetchLatestQuote>>();
     for (const asset of assets) {
       try {
-        const quote = await fetchLatestQuote(asset);
+        const key = `${asset.market}:${asset.ticker?.trim().toUpperCase()}`;
+        if (!quotes.has(key)) quotes.set(key, fetchLatestQuote(asset));
+        const quote = await quotes.get(key)!;
         const fxRate =
           asset.currency === "USD" || asset.market === "us"
             ? liveUsdRate!
@@ -618,12 +641,18 @@ app.get("/api/fx/usd-krw", async (req, res, next) => {
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (error instanceof z.ZodError) {
-    res.status(400).json({ message: "Invalid request", issues: error.issues });
+    res.status(400).json({ message: validationMessage(error), issues: error.issues });
     return;
   }
 
   if (error instanceof CashShortageError) {
     res.status(409).json({ message: error.message, code: "cash_shortage" });
+    return;
+  }
+
+  if (error instanceof pg.DatabaseError) {
+    console.error(error);
+    res.status(500).json({ message: "데이터베이스에 저장하지 못했습니다. 입력값을 확인하고 다시 시도해 주세요." });
     return;
   }
 
@@ -633,7 +662,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   }
 
   console.error(error);
-  res.status(500).json({ message: "Internal server error" });
+  res.status(500).json({ message: "서버에서 처리하지 못했습니다. 잠시 후 다시 시도해 주세요." });
 });
 
 app.listen(port, () => {
@@ -824,6 +853,51 @@ function uniqueTickerKeys(assets: Awaited<ReturnType<typeof listAssets>>) {
       seen.add(key);
       return true;
     });
+}
+
+/** Fills whatever daily prices and rates are missing since each asset was first held. */
+async function fillPriceHistory() {
+  const endDate = today();
+  const assets = await listTickerAssetsForHistory();
+  const fill = async (label: string, firstDate: string, storedDates: string[], save: (startDate: string) => Promise<void>) => {
+    try {
+      await save(historyFetchStart(firstDate, storedDates, endDate));
+    } catch (error) {
+      console.warn(`${label} 과거 시세를 채우지 못했습니다.`, error);
+    }
+  };
+
+  await Promise.all(
+    uniqueTickerAssets(assets).map(async (asset) => {
+      const ticker = asset.ticker!.trim().toUpperCase();
+      const firstDate = minDate(
+        assets.filter((item) => item.market === asset.market && item.ticker?.trim().toUpperCase() === ticker).map((item) => item.valuationDate)
+      );
+      const stored = await listAssetPriceHistory(firstDate, endDate, [{ market: asset.market, ticker }]);
+      await fill(ticker, firstDate, stored.map((item) => item.priceDate), async (startDate) => {
+        for (const quote of await fetchHistoricalQuotes(asset, startDate, endDate)) {
+          await upsertAssetPriceHistory({
+            market: asset.market,
+            ticker,
+            priceDate: quote.date,
+            closePrice: quote.price,
+            currency: quote.currency,
+            source: quote.source
+          });
+        }
+      });
+    })
+  );
+
+  const usdAssets = (await listAssetsForHistory(endDate)).filter((asset) => asset.currency === "USD" || asset.market === "us");
+  if (usdAssets.length === 0) return;
+  const firstDate = minDate(usdAssets.map((asset) => asset.valuationDate));
+  const stored = await listFxRateHistory("USD", "KRW", firstDate, endDate);
+  await fill("USD/KRW", firstDate, stored.map((item) => item.rateDate), async (startDate) => {
+    for (const rate of await fetchUsdKrwHistory(startDate, endDate)) {
+      await upsertFxRateHistory({ baseCurrency: "USD", quoteCurrency: "KRW", rateDate: rate.date, rate: rate.rate, source: rate.source });
+    }
+  });
 }
 
 function uniqueTickerAssets(assets: Awaited<ReturnType<typeof listTickerAssetsForHistory>>) {

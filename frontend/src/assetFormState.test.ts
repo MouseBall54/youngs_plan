@@ -136,14 +136,14 @@ describe("number fields", () => {
   it("accepts thousands separators and keeps blanks blank", () => {
     expect(normalizeNumberFields({ ...form, quantity: " 1,000 ", averageCost: "1,234,567.5", fxRateToKrw: "1380.25" }, labels)).toEqual({
       form: { quantity: "1000", averageCost: "1234567.5", currentValue: "", fxRateToKrw: "1380.25" },
-      error: ""
+      errors: {}
     });
   });
 
   it.each(["abc", "1,5", "10,00", "-1", "1.2.3", "Infinity", "0x10"])("reports %s instead of sending an empty value", (quantity) => {
     const result = normalizeNumberFields({ ...form, quantity }, labels);
     expect(result.form.quantity).toBe("");
-    expect(result.error).toContain("수량");
+    expect(result.errors.quantity).toContain("수량");
   });
 });
 

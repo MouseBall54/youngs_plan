@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { validationMessage } from "../src/validation.js";
 import { koreanDateString } from "../src/date.js";
-import { fetchLatestQuote, fetchUsdKrwRate, searchTickers } from "../src/price.js";
+import { fetchLatestQuote, fetchUsdKrwRate, historyFetchStart, searchTickers } from "../src/price.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -89,5 +91,17 @@ describe("price quotes", () => {
   it("uses the Korean calendar day", () => {
     expect(koreanDateString(new Date("2026-12-12T14:59:00Z"))).toBe("2026-12-12");
     expect(koreanDateString(new Date("2026-12-12T15:01:00Z"))).toBe("2026-12-13");
+  });
+
+  it("fetches history from the first long gap, or from the last stored day", () => {
+    expect(historyFetchStart("2026-01-01", [], "2026-03-01")).toBe("2026-01-01");
+    expect(historyFetchStart("2026-01-01", ["2026-01-05", "2026-02-20", "2026-02-27"], "2026-03-01")).toBe("2026-01-05");
+    expect(historyFetchStart("2026-02-20", ["2026-02-20", "2026-02-27"], "2026-03-01")).toBe("2026-02-27");
+    expect(historyFetchStart("2026-02-20", ["2026-02-27", "2026-03-01"], "2026-03-01")).toBe("2026-02-27");
+  });
+
+  it("names the field that failed validation in Korean", () => {
+    const result = z.object({ quantity: z.number(), price: z.number() }).safeParse({ quantity: "x", price: "y" });
+    expect(validationMessage(result.error!)).toBe("수량: 값을 확인해 주세요. 단가: 값을 확인해 주세요.");
   });
 });

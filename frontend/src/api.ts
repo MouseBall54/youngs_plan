@@ -6,7 +6,6 @@ import type {
   DashboardData,
   FxRateResponse,
   HistoryResponse,
-  PriceHistoryRefreshResponse,
   PriceRefreshResponse,
   SimulationIncome,
   SimulationIncomeInput,
@@ -65,6 +64,13 @@ export async function updateAccount(id: string, input: {
   return request(`/api/accounts/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: JSON.stringify(input)
+  });
+}
+
+export async function setAccountArchived(id: string, archived: boolean): Promise<Account> {
+  return request(`/api/accounts/${encodeURIComponent(id)}/archive`, {
+    method: "PUT",
+    body: JSON.stringify({ archived })
   });
 }
 
@@ -160,13 +166,6 @@ export async function refreshPrices(): Promise<PriceRefreshResponse> {
   });
 }
 
-export async function refreshPriceHistory(startDate: string, endDate: string): Promise<PriceHistoryRefreshResponse> {
-  return request("/api/prices/history/refresh", {
-    method: "POST",
-    body: JSON.stringify({ startDate, endDate })
-  });
-}
-
 export async function searchTickers(query: string, market: AssetMarket): Promise<TickerSearchResponse> {
   return request(`/api/tickers/search?q=${encodeURIComponent(query)}&market=${encodeURIComponent(market)}`);
 }
@@ -185,12 +184,14 @@ async function request(path: string, options: RequestInit = {}) {
       ...options.headers
     },
     ...options
+  }).catch(() => {
+    throw new Error("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
   });
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     if (body.code === "cash_shortage") throw new CashShortageError(body.message);
-    throw new Error(body.message ?? "Request failed");
+    throw new Error(body.message ?? "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
   }
 
   if (response.status === 204) {

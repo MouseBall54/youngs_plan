@@ -796,6 +796,22 @@ describe("history and price persistence", () => {
     });
   });
 
+  it("archives only accounts without holdings and keeps their trades", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const buy = await db.createTransaction(buyInput(account.id, { ticker: "AAA" }));
+    await expect(db.setAccountArchived(account.id, true)).rejects.toThrow("보관할 수 없습니다");
+
+    await db.createTransaction({
+      transactionType: "sell", positionKey: buy.positionKey, quantity: 10, price: 120, currency: "KRW", fxRateToKrw: 1, transactionDate: "2026-02-01"
+    });
+    await expect(db.setAccountArchived(account.id, true)).rejects.toThrow("보관할 수 없습니다");
+    await db.updateAccount(account.id, { name: "Brokerage", cashKrw: 0 });
+
+    expect((await db.setAccountArchived(account.id, true))?.archivedAt).not.toBeNull();
+    expect((await db.transactionTotalsUntil("2026-12-31")).realizedGainKrw).toBe(200);
+    expect((await db.setAccountArchived(account.id, false))?.archivedAt).toBeNull();
+  });
+
   it("creates, updates, lists, and deletes simulation incomes", async () => {
     const created = await db.createSimulationIncome({
       type: "monthly",

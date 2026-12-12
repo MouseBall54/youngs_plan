@@ -63,7 +63,6 @@ button {
 }
 
 .appHeader,
-.controlBar,
 .sectionHeader,
 .assetMain,
 .accountItem,
@@ -80,15 +79,6 @@ button {
   justify-content: space-between;
   gap: 14px;
   margin-bottom: 14px;
-}
-
-.eyebrow {
-  margin: 0 0 3px;
-  color: #697783;
-  font-size: 0.76rem;
-  font-weight: 800;
-  letter-spacing: 0;
-  text-transform: uppercase;
 }
 
 h1,
@@ -130,60 +120,12 @@ h2 {
   white-space: nowrap;
 }
 
-.controlBar {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 0 -2px 12px;
-  padding: 8px 2px;
-  background: rgba(238, 241, 244, 0.92);
-  backdrop-filter: blur(12px);
-}
-
-.controlBar label,
-.controlBar button {
-  display: inline-flex;
-  min-height: 42px;
-  align-items: center;
-  gap: 8px;
-  border-radius: 8px;
-  white-space: nowrap;
-}
-
-.controlBar label {
-  min-width: 0;
-  flex: 1;
-  border: 1px solid #d9e0e6;
-  padding: 0 10px;
-  background: #ffffff;
-  color: #697783;
-}
-
-.controlBar input {
-  min-height: 38px;
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
-
-.controlBar button,
 button[type="submit"] {
   justify-content: center;
   padding: 0 14px;
   background: var(--primary);
   color: #ffffff;
   font-weight: 800;
-}
-
-.controlBar .priceRefreshButton {
-  white-space: normal;
-}
-
-.priceRefreshButton span {
-  min-width: 0;
-  line-height: 1.18;
 }
 
 .notice {
@@ -217,35 +159,6 @@ button[type="submit"] {
 .notice.success {
   background: #e3f5ec;
   color: #126146;
-}
-
-.snapshotStatus {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 8px 0 12px;
-  padding: 9px 11px;
-  border: 1px solid #e2cf95;
-  border-radius: 8px;
-  background: #fff8e7;
-  color: #715019;
-  font-size: 0.82rem;
-  font-weight: 800;
-}
-
-.snapshotStatus.live {
-  border-color: #bddfce;
-  background: #eef9f4;
-  color: #176149;
-}
-
-.snapshotStatus time {
-  color: inherit;
-  font-size: 0.78rem;
-  font-weight: 700;
-  opacity: 0.82;
-  text-align: right;
 }
 
 .heroCard {
@@ -1318,12 +1231,6 @@ button.metric {
   font-size: 1rem;
 }
 
-.insightKpiGrid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
 .insightGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1375,19 +1282,6 @@ button.metric {
   font-weight: 800;
 }
 
-.dashboardStackBar {
-  display: flex;
-  height: 18px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--neutral-200);
-}
-
-.dashboardStackBar span {
-  display: block;
-  min-width: 2px;
-}
-
 .dashboardRankList,
 .performanceList,
 .periodCompareList,
@@ -1405,8 +1299,7 @@ button.metric {
 .dashboardRankMain,
 .dashboardRankMeta,
 .performanceRow,
-.periodCompareRow,
-.insightFutureNote {
+.periodCompareRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1479,8 +1372,7 @@ button.metric {
 
 .performanceRow,
 .periodCompareRow,
-.riskInsightItem,
-.insightFutureNote {
+.riskInsightItem {
   border: 1px solid var(--neutral-200);
   border-radius: 8px;
   padding: 10px;
@@ -1499,8 +1391,7 @@ button.metric {
 
 .performanceRow small,
 .periodCompareRow small,
-.riskInsightItem span,
-.insightFutureNote span {
+.riskInsightItem span {
   color: var(--neutral-600);
   font-size: 0.76rem;
   font-weight: 800;
@@ -1541,14 +1432,6 @@ button.metric {
 
 .riskInsightItem strong {
   font-size: 0.86rem;
-}
-
-.insightFutureNote {
-  background: #f5f9fc;
-}
-
-.insightFutureNote b {
-  white-space: nowrap;
 }
 
 .cashFlowPanel {
@@ -2838,23 +2721,6 @@ textarea {
   color: #172026;
 }
 
-.targetSelectWarning {
-  border-color: #d59a33;
-  background: #fff8e8;
-  box-shadow: 0 0 0 2px rgba(183, 121, 31, 0.12);
-}
-
-.targetSelectHint {
-  display: inline-flex;
-  width: fit-content;
-  border-radius: 8px;
-  padding: 6px 9px;
-  background: var(--warning-soft);
-  color: #7a4b00;
-  font-size: 0.8rem;
-  font-weight: 800;
-}
-
 .formNotice {
   border: 1px solid #d7e4ed;
   border-radius: 8px;
@@ -2874,7 +2740,6 @@ textarea {
   grid-template-columns: 1fr 1fr auto;
 }
 
-.compactForm .dateInput,
 .compactForm .accountRestrictionToggle {
   min-width: 0;
 }
@@ -3118,45 +2983,6 @@ textarea {
 .tickerResults span {
   color: #697783;
   font-size: 0.82rem;
-}
-
-.fxGrid {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.fxGrid label {
-  display: grid;
-  gap: 6px;
-  color: #50606b;
-  font-size: 0.82rem;
-  font-weight: 800;
-}
-
-.fxGrid span {
-  grid-column: 1 / -1;
-  color: #697783;
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-
-.dateInput {
-  display: flex;
-  min-height: 44px;
-  align-items: center;
-  gap: 10px;
-  color: #50606b;
-  font-size: 0.86rem;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.dateInput input {
-  min-width: 0;
-  flex: 1 1 auto;
-  margin-left: auto;
 }
 
 .toggleRow {
@@ -3521,27 +3347,9 @@ body {
   box-shadow: 0 10px 24px rgba(0, 109, 55, 0.18);
 }
 
-.eyebrow {
-  color: var(--neutral-600);
-  font-size: 0.7rem;
-  font-weight: 900;
-}
-
 h1 {
   color: var(--primary);
   font-size: 1.35rem;
-  font-weight: 900;
-}
-
-.liveBadge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  border-radius: 8px;
-  padding: 0 9px;
-  background: rgba(107, 254, 156, 0.26);
-  color: var(--positive);
-  font-size: 0.68rem;
   font-weight: 900;
 }
 
@@ -3572,21 +3380,6 @@ h1 {
   background: #ffffff;
 }
 
-.controlBar {
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) auto auto;
-  top: 64px;
-  z-index: 7;
-  margin: 0 0 14px;
-  padding: 10px;
-  border: 1px solid rgba(196, 198, 205, 0.46);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.82);
-  box-shadow: 0 16px 42px rgba(4, 22, 39, 0.07);
-}
-
-.controlBar label,
-.controlBar button,
 input,
 select,
 textarea {
@@ -3594,7 +3387,6 @@ textarea {
   background: #ffffff;
 }
 
-.controlBar button,
 button[type="submit"],
 .primaryActionButton {
   background: var(--primary);
@@ -3602,23 +3394,14 @@ button[type="submit"],
   box-shadow: 0 10px 22px rgba(4, 22, 39, 0.12);
 }
 
-.controlBar button:hover,
 button[type="submit"]:hover,
 .primaryActionButton:hover {
   background: var(--primary-container);
 }
 
-.notice,
-.snapshotStatus,
-.snapshotStatus.live {
+.notice {
   border-radius: 8px;
   box-shadow: 0 10px 24px rgba(4, 22, 39, 0.06);
-}
-
-.snapshotStatus.live {
-  border-color: rgba(0, 109, 55, 0.24);
-  background: #effaf4;
-  color: var(--positive);
 }
 
 .heroCard {
@@ -3693,7 +3476,6 @@ button[type="submit"]:hover,
 
 .priorityMetrics,
 .secondaryMetrics,
-.insightKpiGrid,
 .simulationMetricGrid {
   gap: 12px;
   margin: 14px 0;
@@ -3849,7 +3631,6 @@ button[type="submit"]:hover,
 .performanceRow,
 .periodCompareRow,
 .riskInsightItem,
-.insightFutureNote,
 .cashFlowSummaryItem,
 .cashFlowInsight {
   border-color: rgba(196, 198, 205, 0.54);
@@ -4368,11 +4149,6 @@ button[type="submit"]:hover,
   color: var(--positive);
 }
 
-.dashboardStackBar {
-  height: 20px;
-  background: var(--surface-subtle);
-}
-
 .dashboardRankBar {
   height: 7px;
 }
@@ -4511,16 +4287,6 @@ button[type="submit"]:hover,
     min-width: 88px;
   }
 
-  .controlBar {
-    grid-template-columns: 1fr 1fr;
-    top: 62px;
-    padding: 8px;
-  }
-
-  .controlBar label {
-    grid-column: 1 / -1;
-  }
-
   .heroCard,
   .insightHero,
   .simulationHero {
@@ -4617,43 +4383,12 @@ button[type="submit"]:hover,
     font-size: 1.72rem;
   }
 
-  .controlBar {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .controlBar label {
-    grid-column: 1 / -1;
-  }
-
-  .controlBar button {
-    min-width: 0;
-    padding-inline: 10px;
-  }
-
-  .controlBar .priceRefreshButton {
-    gap: 6px;
-    min-height: 44px;
-    padding-inline: 8px;
-    font-size: 0.78rem;
-  }
-
-  .snapshotStatus {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .snapshotStatus time {
-    text-align: left;
-  }
-
   .priorityMetrics {
     grid-template-columns: 1fr;
   }
 
   .insightHero,
-  .insightGrid,
-  .insightKpiGrid {
+  .insightGrid {
     grid-template-columns: 1fr;
   }
 
@@ -4906,10 +4641,6 @@ button[type="submit"]:hover,
     margin-inline: 0;
   }
 
-  .fxGrid {
-    grid-template-columns: 1fr;
-  }
-
   .formGrid.two,
   .formGrid.three,
   .priceQuantityGrid {
@@ -5099,26 +4830,10 @@ textarea {
   box-shadow: none;
 }
 
-.eyebrow {
-  margin-bottom: 2px;
-  color: var(--neutral-600);
-  font-size: 0.69rem;
-  font-weight: 800;
-  text-transform: none;
-}
-
 h1 {
   color: var(--neutral-900);
   font-size: 1.24rem;
   font-weight: 800;
-}
-
-.liveBadge {
-  min-height: 24px;
-  border: 1px solid rgba(19, 115, 51, 0.18);
-  background: var(--positive-soft);
-  color: var(--positive);
-  box-shadow: none;
 }
 
 .headerRefreshButton,
@@ -5147,36 +4862,11 @@ h1 {
   transform: none;
 }
 
-.controlBar {
-  top: 60px;
-  z-index: 7;
-  grid-template-columns: minmax(160px, 220px) auto max-content max-content minmax(0, 1fr);
-  gap: 8px;
-  justify-content: stretch;
-  margin: 0 0 12px;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: none;
-  backdrop-filter: blur(12px);
-}
-
-.controlBar label,
-.controlBar button,
 input,
 select,
 textarea {
   border-color: var(--border-subtle);
   background: var(--surface);
-}
-
-.controlBar label {
-  color: var(--neutral-600);
-}
-
-.controlBar input {
-  color: var(--neutral-900);
 }
 
 .controlCurrencyToggle {
@@ -5215,7 +4905,6 @@ textarea {
   box-shadow: 0 1px 2px rgba(60, 64, 67, 0.12);
 }
 
-.controlBar button,
 button[type="submit"],
 .primaryActionButton {
   min-width: 0;
@@ -5225,13 +4914,11 @@ button[type="submit"],
   box-shadow: none;
 }
 
-.controlBar button:hover,
 button[type="submit"]:hover,
 .primaryActionButton:hover {
   background: var(--primary-strong);
 }
 
-.controlBar button:disabled,
 button[type="submit"]:disabled,
 .primaryActionButton:disabled {
   background: #dfe3eb;
@@ -5239,31 +4926,9 @@ button[type="submit"]:disabled,
   cursor: not-allowed;
 }
 
-.priceRefreshButton span {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  line-height: 1.18;
-  text-overflow: ellipsis;
-}
-
-.notice,
-.snapshotStatus,
-.snapshotStatus.live {
+.notice {
   border-radius: 8px;
   box-shadow: none;
-}
-
-.snapshotStatus {
-  border-color: rgba(176, 96, 0, 0.2);
-  background: var(--warning-soft);
-  color: #7b4f00;
-}
-
-.snapshotStatus.live {
-  border-color: rgba(19, 115, 51, 0.2);
-  background: var(--positive-soft);
-  color: var(--positive);
 }
 
 .heroCard,
@@ -5573,7 +5238,6 @@ button[type="submit"]:disabled,
 
 .priorityMetrics,
 .secondaryMetrics,
-.insightKpiGrid,
 .simulationMetricGrid {
   gap: 10px;
   margin: 12px 0;
@@ -5920,7 +5584,6 @@ button[type="submit"]:disabled,
 .performanceRow,
 .periodCompareRow,
 .riskInsightItem,
-.insightFutureNote,
 .cashFlowSummaryItem,
 .cashFlowInsight {
   border-color: var(--border-subtle);
@@ -6164,32 +5827,6 @@ button[type="submit"]:disabled,
     padding-inline: 10px;
   }
 
-  .liveBadge {
-    width: 9px;
-    height: 9px;
-    min-height: 0;
-    padding: 0;
-    border-radius: 50%;
-    overflow: hidden;
-    font-size: 0;
-  }
-
-  .controlBar {
-    top: 58px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 7px;
-    padding: 7px;
-  }
-
-  .controlBar label {
-    grid-column: auto;
-  }
-
-  .controlBar button {
-    min-height: 42px;
-    padding-inline: 8px;
-  }
-
   .controlCurrencyToggle .segmented {
     min-width: 0;
   }
@@ -6318,11 +5955,6 @@ button[type="submit"]:disabled,
     text-align: left;
   }
 
-  .controlBar .priceRefreshButton {
-    gap: 5px;
-    font-size: 0.74rem;
-  }
-
   .sectionHeader,
   .chartPanel .sectionHeader,
   .simulationChartPanel .sectionHeader,
@@ -6357,9 +5989,6 @@ button[type="submit"]:disabled,
 }
 
 @media (max-width: 360px) {
-  .controlBar .priceRefreshButton {
-    font-size: 0.7rem;
-  }
 
   .bottomNav button {
     font-size: 0.6rem;
@@ -6368,5 +5997,269 @@ button[type="submit"]:disabled,
   .bottomNav svg {
     width: 17px;
     height: 17px;
+  }
+}
+
+/* One-row header: date, currency and a single refresh button. */
+.appHeaderActions {
+  gap: 8px;
+}
+
+.headerDate {
+  width: 148px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--neutral-900);
+  font-weight: 700;
+}
+
+.controlCurrencyToggle .segmented {
+  min-width: 0;
+}
+
+.controlCurrencyToggle .segmented button {
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.headerRefreshButton {
+  display: inline-flex;
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+}
+
+.headerRefreshButton span {
+  display: grid;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.headerRefreshButton b {
+  font-size: 0.82rem;
+}
+
+.headerRefreshButton small {
+  color: var(--neutral-600);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.assetToolbar {
+  top: 60px;
+}
+
+/* Messages stay inside the visible screen however far the page is scrolled. */
+.noticeStack {
+  position: fixed;
+  bottom: calc(88px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 30;
+  display: grid;
+  width: min(560px, calc(100% - 24px));
+  gap: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.noticeStack .notice {
+  margin: 0;
+  box-shadow: var(--shadow-raised);
+  pointer-events: auto;
+}
+
+.notice button {
+  width: 44px;
+  height: 44px;
+  flex-basis: 44px;
+}
+
+.fieldGroup {
+  align-content: start;
+}
+
+.fieldGroup > label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.fieldGroup :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+
+.fieldGroup [aria-invalid="true"] {
+  border-color: var(--negative);
+  box-shadow: 0 0 0 1px var(--negative);
+}
+
+.fieldError,
+.formError {
+  color: var(--negative);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.formError {
+  margin: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--negative);
+  border-radius: 8px;
+  background: var(--negative-soft);
+}
+
+.fieldHelp,
+.chartNote {
+  margin: 0;
+  color: var(--neutral-600);
+  font-size: 0.8rem;
+}
+
+.formGrid.equal {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.searchField .fieldGroup {
+  flex: 1 1 auto;
+}
+
+.searchField button,
+.sellQuantityControl button {
+  align-self: start;
+  margin-top: 21px;
+}
+
+.assetForm.isAssetEdit .formStepHeader > span {
+  display: none;
+}
+
+.assetForm.isAssetEdit .formStepHeader {
+  display: block;
+}
+
+.purchaseList,
+.archivedAccounts ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 8px;
+  list-style: none;
+}
+
+.purchaseList li,
+.archivedAccounts li {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+}
+
+.purchaseList li > span,
+.archivedAccounts li > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.archivedAccounts {
+  margin-top: 12px;
+}
+
+.archivedAccounts summary {
+  min-height: 44px;
+  padding: 11px 0;
+  color: var(--neutral-700);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.transactionAmount {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+
+.transactionAmount small {
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.heroReturns {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 4px 0 10px;
+  gap: 6px 24px;
+}
+
+.heroReturns dt {
+  color: var(--neutral-600);
+  font-size: 0.8rem;
+}
+
+.heroReturns dd {
+  margin: 2px 0 0;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.chartFuture polyline {
+  opacity: 0.75;
+  stroke-dasharray: 4 4;
+}
+
+.chartFuture line {
+  stroke: var(--neutral-600);
+  stroke-width: 1;
+}
+
+.chartFuture text {
+  fill: var(--neutral-700);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+@media (max-width: 760px) {
+  .appHeader.hasControls .appHeaderBrand {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .appHeader.hasControls .appHeaderActions {
+    width: 100%;
+  }
+
+  .headerDate {
+    width: auto;
+    min-width: 0;
+    flex: 1 1 0;
+    padding: 0 6px;
+    font-size: 0.86rem;
+  }
+
+  .headerRefreshButton {
+    gap: 6px;
+    margin-left: auto;
+    padding: 4px 8px;
+  }
+}
+
+@media (max-width: 400px) {
+  .headerRefreshButton svg {
+    display: none;
+  }
+
+  .controlCurrencyToggle .segmented button {
+    padding-inline: 7px;
   }
 }

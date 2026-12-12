@@ -37,21 +37,24 @@ export function hasSaleRestrictionFormChanged(assets: SaleRestrictionAsset[], fo
   return current.isSaleRestricted !== form.isSaleRestricted || (form.isSaleRestricted && current.liquidFrom !== form.liquidFrom);
 }
 
+/** Message per input, keyed by the form field it belongs next to. */
+export type FieldErrors = Record<string, string>;
+
 const numberPattern = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
 const groupedNumberPattern = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
 
-export function normalizeNumberFields<T extends object>(form: T, labels: Partial<Record<keyof T, string>>): { form: T; error: string } {
+export function normalizeNumberFields<T extends object>(form: T, labels: Partial<Record<keyof T, string>>): { form: T; errors: FieldErrors } {
   const next = { ...form };
-  const invalid: string[] = [];
+  const errors: FieldErrors = {};
 
   for (const key of Object.keys(labels) as Array<keyof T>) {
     const text = String(form[key]).trim();
     const isValid = text === "" || numberPattern.test(text) || groupedNumberPattern.test(text);
-    if (!isValid) invalid.push(labels[key] ?? "");
+    if (!isValid) errors[String(key)] = `${labels[key]}: 0 이상의 숫자로 입력해 주세요.`;
     next[key] = (isValid ? text.replaceAll(",", "") : "") as T[keyof T];
   }
 
-  return { form: next, error: invalid.length > 0 ? `숫자로 입력해 주세요: ${invalid.join(", ")}` : "" };
+  return { form: next, errors };
 }
 
 type SaleLot = { valuationDate: string; createdAt: string; quantity: number | null; averageCost: number | null; purchaseFxRateToKrw: number };
