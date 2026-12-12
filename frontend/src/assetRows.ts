@@ -2,6 +2,7 @@ import type { AssetType, AssetValuation, PriceSource } from "./types";
 import {
   assetLabels,
   daysUntil,
+  formatDisplayDate,
   formatKrw,
   formatSignedKrw,
   formatSignedUsd,
@@ -22,6 +23,25 @@ export function aggregateAssetRows(assets: AssetValuation[]): AssetValuation[] {
   return Array.from(groups.values())
     .map((group) => aggregateAssetGroup(group))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export const assetSortLabels = {
+  value: "금액 큰 순",
+  gain: "이익 큰 순",
+  loss: "손실 큰 순",
+  rate: "수익률 높은 순"
+};
+
+export type AssetSort = keyof typeof assetSortLabels;
+
+export function sortAssetRows(assets: AssetValuation[], sort: AssetSort) {
+  const compare: Record<AssetSort, (a: AssetValuation, b: AssetValuation) => number> = {
+    value: (a, b) => b.valueKrw - a.valueKrw,
+    gain: (a, b) => b.gainKrw - a.gainKrw,
+    loss: (a, b) => a.gainKrw - b.gainKrw,
+    rate: (a, b) => (b.gainRate ?? -Infinity) - (a.gainRate ?? -Infinity)
+  };
+  return [...assets].sort(compare[sort]);
 }
 
 export function filterAssetRows(assets: AssetValuation[], query: string, accountId: string, type: AssetType | "all") {
@@ -143,17 +163,10 @@ export function roundNumber(value: number, digits: number) {
   return Math.round(value * factor) / factor;
 }
 
-export function formatAssetDateMeta(asset: AssetValuation) {
-  if ((asset.lotCount ?? 1) > 1) {
-    const firstDate = asset.firstValuationDate ?? asset.valuationDate;
-    const latestDate = asset.latestValuationDate ?? asset.valuationDate;
-    const purchaseText = firstDate === latestDate ? `매수일 ${firstDate}` : `매수일 ${firstDate}~${latestDate}`;
-    return asset.effectiveLiquidFrom > latestDate ? `${purchaseText} · 현금화 가능 ${asset.effectiveLiquidFrom}` : purchaseText;
-  }
-
-  return asset.effectiveLiquidFrom > asset.valuationDate
-    ? `현금화 가능 ${asset.effectiveLiquidFrom}`
-    : `매수일 ${asset.valuationDate}`;
+export function formatAssetPurchaseDates(asset: AssetValuation) {
+  const first = formatDisplayDate(asset.firstValuationDate ?? asset.valuationDate);
+  const latest = formatDisplayDate(asset.latestValuationDate ?? asset.valuationDate);
+  return first === latest ? first : `${first} ~ ${latest}`;
 }
 
 export function formatNativeAmount(value: number, currency: string) {
@@ -227,7 +240,7 @@ export function formatBondMaturityMeta(asset: AssetValuation) {
   const days = daysUntil(asset.maturityDate);
   const dayText = days === null ? "" : days < 0 ? " · 만기 도래" : ` · D-${days}`;
   const status = asset.maturedAt ? " · 만기 상환 완료" : "";
-  return `만기 ${asset.maturityDate} · 상환 ${amount} · 확정손익 ${gain}${dayText}${status}`;
+  return `${formatDisplayDate(asset.maturityDate!)} · 상환 ${amount} · 확정손익 ${gain}${dayText}${status}`;
 }
 
 function estimateAssetMaturityGain(asset: AssetValuation) {

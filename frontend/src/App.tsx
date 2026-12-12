@@ -54,6 +54,7 @@ import {
   assetLabels,
   compactKrw,
   compactSignedKrw,
+  defaultHistoryRange,
   formatDisplayDate,
   formatKrw,
   formatPercent,
@@ -111,7 +112,7 @@ import {
   simulationIncomeInputFromIncome
 } from "./simulationModel";
 import { readDashboardStorage, readSimulationStorage, writeDashboardStorage, writeSimulationStorage } from "./storage";
-import { aggregateAssetRows, filterAssetRows } from "./assetRows";
+import { aggregateAssetRows, type AssetSort, assetSortLabels, filterAssetRows, sortAssetRows } from "./assetRows";
 import {
   assetLinkagePayload,
   assetPayload,
@@ -131,12 +132,12 @@ export function App() {
   const [positions, setPositions] = useState<AssetPosition[]>(() => initialDashboard?.currentPositions ?? []);
   const [currentAssets, setCurrentAssets] = useState<AssetValuation[]>(() => initialDashboard?.currentAssets ?? []);
   const [history, setHistory] = useState<HistoryPoint[]>(() =>
-    initialDashboard ? historyPointsForRange(initialDashboard.history, initialDashboard.date, "1m") : []
+    initialDashboard ? historyPointsForRange(initialDashboard.history, initialDashboard.date, defaultHistoryRange) : []
   );
   const [comparisonHistory, setComparisonHistory] = useState<HistoryPoint[]>(() => initialDashboard?.history ?? []);
   const [transactions, setTransactions] = useState<AssetTransaction[]>(() => initialDashboard?.transactions ?? []);
   const [targetDate, setTargetDate] = useState(today);
-  const [range, setRange] = useState("1m");
+  const [range, setRange] = useState(defaultHistoryRange);
   const [trendView, setTrendView] = useState("chart");
   const [isHistoryUpdating, setIsHistoryUpdating] = useState(() => !initialDashboard);
   const [status, setStatus] = useState("");
@@ -154,6 +155,7 @@ export function App() {
   const [isTradePanelOpen, setIsTradePanelOpen] = useState(false);
   const [assetSearchInput, setAssetSearchInput] = useState("");
   const [assetSearch, setAssetSearch] = useState("");
+  const [assetSort, setAssetSort] = useState<AssetSort>("value");
   const [assetAccountFilter, setAssetAccountFilter] = useState("all");
   const [assetTypeFilter, setAssetTypeFilter] = useState<AssetType | "all">("all");
   const [simulationRange, setSimulationRange] = useState<SimulationRange>(() => readSimulationStorage().range);
@@ -162,6 +164,7 @@ export function App() {
   const [monthlyIncomeForm, setMonthlyIncomeForm] = useState<SimulationIncomeForm>(() => emptyMonthlyIncomeForm());
   const [oneTimeIncomeForm, setOneTimeIncomeForm] = useState<SimulationIncomeForm>(() => emptyOneTimeIncomeForm());
   const [editingSimulationIncomeId, setEditingSimulationIncomeId] = useState<string | null>(null);
+  const [isAccountFormOpen, setIsAccountFormOpen] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
   const [editingAssetLotIds, setEditingAssetLotIds] = useState<string[]>([]);
@@ -179,12 +182,12 @@ export function App() {
       initialDashboard
         ? [
             [historyCacheKey(initialDashboard.date, "all"), initialDashboard.history],
-            [historyCacheKey(initialDashboard.date, "1m"), historyPointsForRange(initialDashboard.history, initialDashboard.date, "1m")]
+            [historyCacheKey(initialDashboard.date, defaultHistoryRange), historyPointsForRange(initialDashboard.history, initialDashboard.date, defaultHistoryRange)]
           ]
         : []
     )
   );
-  const activeHistoryKeyRef = useRef(historyCacheKey(today, "1m"));
+  const activeHistoryKeyRef = useRef(historyCacheKey(today, defaultHistoryRange));
   const fullHistoryRef = useRef<HistoryPoint[]>(initialDashboard?.history ?? []);
   const fullHistoryDateRef = useRef(initialDashboard?.date ?? today);
   const isFullHistoryLoadedRef = useRef(Boolean(initialDashboard));
@@ -512,8 +515,8 @@ export function App() {
 
   const displayedAssets = useMemo(() => aggregateAssetRows(summary?.assets ?? []), [summary]);
   const filteredAssets = useMemo(
-    () => filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, assetTypeFilter),
-    [displayedAssets, assetSearch, assetAccountFilter, assetTypeFilter]
+    () => sortAssetRows(filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, assetTypeFilter), assetSort),
+    [displayedAssets, assetSearch, assetAccountFilter, assetTypeFilter, assetSort]
   );
   const accountAssetCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -657,8 +660,7 @@ export function App() {
       const account = editingAccountId
         ? await updateAccount(editingAccountId, accountInput)
         : await createAccount(accountInput);
-      setEditingAccountId(null);
-      setAccountForm(emptyAccountForm());
+      resetAccountForm();
       setFeedback(`계좌 "${account.name}" ${editingAccountId ? "수정" : "등록"} 완료`);
       await load(account.id, { refreshLatest: true, allowCachedData: false });
     } catch (error) {
@@ -749,10 +751,7 @@ export function App() {
       setStatus("");
       await deleteAccount(account.id);
       setFeedback(`계좌 "${account.name}" 삭제 완료`);
-      setEditingAccountId(null);
-      if (editingAccountId === account.id) {
-        setAccountForm(emptyAccountForm());
-      }
+      if (editingAccountId === account.id) resetAccountForm();
       await load(undefined, { refreshLatest: true, allowCachedData: false });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "계좌를 삭제하지 못했습니다.");
@@ -909,7 +908,7 @@ export function App() {
       liquidityUnlockDate: account.liquidityUnlockDate ?? "",
       liquidityRestrictionReason: account.liquidityRestrictionReason ?? ""
     });
-    setTab("accounts");
+    setIsAccountFormOpen(true);
   }
 
   function resetAssetForm() {
@@ -930,7 +929,13 @@ export function App() {
     requestTradePanelFocus();
   }
 
+  function openNewAccount() {
+    resetAccountForm();
+    setIsAccountFormOpen(true);
+  }
+
   function resetAccountForm() {
+    setIsAccountFormOpen(false);
     setEditingAccountId(null);
     setAccountForm(emptyAccountForm());
   }
@@ -1192,7 +1197,7 @@ export function App() {
                 <h2>기간별 추이</h2>
                 <span>매도 가능일 기준 현금화 가능/제한 자산</span>
               </div>
-              <div className="sectionControls">
+              <div className="sectionControls trendControls">
                 <Segmented label="추이 보기 방식" options={{ chart: "그래프", table: "테이블" }} value={trendView} onChange={setTrendView} />
                 <Segmented label="추이 기간" options={rangeLabels} value={range} onChange={changeRange} />
               </div>
@@ -1253,6 +1258,14 @@ export function App() {
                   setAssetSearchInput(value);
                   setAssetSearch(value);
                 }}
+              />
+              <Selector
+                label="정렬"
+                isLabelHidden
+                htmlName="assetSort"
+                value={assetSort}
+                options={labelOptions(assetSortLabels)}
+                onChange={(value) => setAssetSort(value as AssetSort)}
               />
               <Selector
                 label="계좌 필터"
@@ -1330,6 +1343,7 @@ export function App() {
             )}
             <AssetList
               assets={filteredAssets}
+              totalValueKrw={summary?.totalValueKrw ?? 0}
               showKrwForUsd={showKrwForUsd}
               onEdit={startAssetEdit}
               onDelete={(asset) => void removeAsset(asset)}
@@ -1390,13 +1404,15 @@ export function App() {
           archivedAccounts={archivedAccounts}
           form={accountForm}
           errors={fieldErrors}
-          isEditing={editingAccountId !== null}
+          isFormOpen={isAccountFormOpen}
+          editingAccountId={editingAccountId}
           isSaving={isSavingAccount}
           accountAssetCounts={accountAssetCounts}
           accountValueById={accountValueById}
           accountCashById={accountCashById}
           onFormChange={changeAccountForm}
-          onReset={resetAccountForm}
+          onAdd={openNewAccount}
+          onCloseForm={resetAccountForm}
           onSubmit={(event) => void submitAccount(event)}
           onEdit={startAccountEdit}
           onArchive={(account, archived) => void archiveAccount(account, archived)}

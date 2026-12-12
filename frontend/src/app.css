@@ -276,6 +276,10 @@ dd {
   gap: 8px;
 }
 
+.trendControls {
+  flex-basis: 560px;
+}
+
 /* Rows inside a section are separated by lines, not by more cards. */
 .assetItem,
 .transactionItem,
@@ -318,9 +322,7 @@ dd {
 }
 
 /* Name and description on the left, amount on the right. */
-.assetMain,
 .transactionItem,
-.accountCardTop,
 .simulationIncomeItem,
 .simulationAssumptionRow,
 .simulationAssumptionGroup summary,
@@ -348,41 +350,20 @@ dd {
   gap: 4px 12px;
 }
 
-:is(.assetMain, .transactionItem, .simulationIncomeItem, .simulationAssumptionRow) > div:first-child,
+:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow) > div:first-child,
 :is(.simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem) > span:first-child,
 .metricDetailHeader > div:first-child {
   min-width: 0;
   flex: 1 1 auto;
 }
 
-:is(
-    .assetMain,
-    .transactionItem,
-    .accountIdentity,
-    .simulationIncomeItem,
-    .simulationAssumptionRow,
-    .simulationDetailItem,
-    .metricDetailItem,
-    .performanceRow,
-    .cashFlowReportItem,
-    .periodCompareRow,
-    .riskInsightItem,
-    .cashFlowInsight
-  )
+:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem, .periodCompareRow, .riskInsightItem, .cashFlowInsight)
   :is(strong, span, small, em, b) {
   display: block;
   overflow-wrap: anywhere;
 }
 
-:is(
-    .assetMain,
-    .transactionItem,
-    .accountIdentity,
-    .simulationIncomeItem,
-    .simulationAssumptionRow,
-    .riskInsightItem,
-    .cashFlowInsight
-  )
+:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .riskInsightItem, .cashFlowInsight)
   > div
   > span,
 :is(.riskInsightItem, .cashFlowInsight) > span {
@@ -390,7 +371,6 @@ dd {
   font-size: var(--font-size-sm);
 }
 
-.assetValue,
 .transactionAmount,
 .metricDetailItem > div,
 :is(.performanceRow, .cashFlowReportItem) > span:last-child,
@@ -400,14 +380,12 @@ dd {
   text-align: right;
 }
 
-.assetValue > span.positive,
 .metricDetailItem em.positive,
 em.positive,
 small.positive {
   color: var(--color-gain);
 }
 
-.assetValue > span.negative,
 .metricDetailItem em.negative,
 em.negative,
 small.negative {
@@ -423,11 +401,83 @@ small.negative {
   gap: 4px;
 }
 
+/* Two lines per row; the rest opens on tap. */
+.foldedRow {
+  padding: 0;
+}
+
+.foldedRow > summary {
+  display: flex;
+  min-height: 60px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.foldedRow > summary::-webkit-details-marker {
+  display: none;
+}
+
+.foldedRow > summary > span {
+  min-width: 0;
+}
+
+.foldedRow > summary > span:nth-last-child(2) {
+  flex: 1 1 0;
+}
+
+.foldedRow > summary > span:last-child {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
+.foldedRow > summary :is(strong, b, small) {
+  display: block;
+}
+
+.foldedRow > summary :is(strong, span:nth-last-child(2) > small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foldedRow > summary > span:nth-last-child(2) > small::after {
+  content: " ›";
+}
+
+.foldedRow[open] > summary strong {
+  white-space: normal;
+}
+
+.foldedRowDetails {
+  display: grid;
+  gap: 6px;
+}
+
+.foldedRowDetails > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.foldedRowDetails dd {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-normal);
+}
+
+.foldedRowActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 16px;
+}
+
 /* Small label above its figure. */
 .heroReturns,
 .insightHeroStats,
-.accountCardStats,
-.accountCashStats,
 .simulationDetailMetrics,
 .simulationAssumptionSummary,
 .cashFlowSummaryGrid,
@@ -440,7 +490,7 @@ small.negative {
   gap: 12px 16px;
 }
 
-:is(.accountCardStats, .accountCashStats, .simulationDetailMetrics, .simulationAssumptionSummary, .cashFlowMonthStats) > span > *,
+:is(.simulationDetailMetrics, .simulationAssumptionSummary, .cashFlowMonthStats) > span > *,
 :is(.insightHeroStats, .cashFlowSummaryGrid) > div > *,
 .heroAssetTotal > * {
   display: block;
@@ -1129,7 +1179,7 @@ small.negative {
   top: 60px;
   z-index: 4;
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
   gap: 8px;
   padding: 8px 0;
   background: var(--color-background-surface);
@@ -1146,34 +1196,12 @@ small.negative {
   scroll-margin-top: 72px;
 }
 
-.assetMeta {
-  margin-top: 4px;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-}
-
-.assetMeta > span {
-  display: inline-block;
-  margin-right: 12px;
-}
-
-.assetItem .rowActions,
-.accountCardActions {
-  margin-top: 0;
-}
-
-.aggregateBadge {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-}
-
 .errorText,
 .transactionItem .transactionWarningBadge {
   color: var(--color-text-error);
 }
 
-.accountRestrictionBadge,
-.accountRestrictionStatus > * {
+.accountRestrictionBadge {
   color: var(--color-text-warning);
 }
 
@@ -1202,6 +1230,33 @@ small.negative {
 }
 
 /* ---------- Forms ---------- */
+
+/* The calendar icon is small; this makes the full height of the field press it. */
+button[aria-label="달력 열기"] {
+  position: relative;
+}
+
+button[aria-label="달력 열기"]::after {
+  position: absolute;
+  inset: -14px -8px;
+  content: "";
+}
+
+/* The box looks 24px, but it and its label can be pressed anywhere within 44px. */
+.astryx-checkbox-input input {
+  width: 44px;
+  height: 44px;
+}
+
+.astryx-checkbox-input > div {
+  align-items: center;
+}
+
+.astryx-checkbox-label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+}
 
 .assetForm,
 .accountForm,
@@ -1343,13 +1398,6 @@ small.negative {
 
 /* ---------- Accounts ---------- */
 
-.accountsWorkspace {
-  display: grid;
-  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
-  align-items: start;
-  gap: 12px;
-}
-
 .accountIconSelector {
   display: flex;
   flex-wrap: wrap;
@@ -1389,13 +1437,6 @@ small.negative {
   color: var(--color-accent);
 }
 
-.accountIdentity {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 12px;
-}
-
 .accountIcon {
   display: grid !important;
   width: 40px;
@@ -1411,18 +1452,6 @@ small.negative {
 .accountIconPreview svg {
   width: 20px;
   height: 20px;
-}
-
-.accountItem {
-  display: grid;
-  gap: 8px;
-}
-
-.accountRestrictionStatus {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
-  font-size: var(--font-size-sm);
 }
 
 .archivedAccounts summary,
@@ -1555,9 +1584,7 @@ small.negative {
     display: none;
   }
 
-  .metricGrid,
-  .accountCardStats,
-  .accountCashStats {
+  .metricGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1568,7 +1595,6 @@ small.negative {
   .overviewHighlights,
   .allocationAnalysis,
   .insightGrid,
-  .accountsWorkspace,
   .transactionFilters {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1577,16 +1603,19 @@ small.negative {
     flex-basis: 100%;
   }
 
+  /* Nine periods do not fit on one line. */
+  .trendControls .astryx-segmented-control:last-child {
+    display: grid;
+    height: auto;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
   .astryx-segmented-control-item {
     padding-inline: 6px;
   }
 
   .assetToolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .assetToolbar > :first-child {
-    grid-column: 1 / -1;
   }
 
   .transactionItem {

@@ -22,8 +22,13 @@ export const rangeLabels: Record<string, string> = {
   "3m": "3개월",
   "6m": "6개월",
   "1y": "1년",
+  "2y": "2년",
+  "3y": "3년",
+  "5y": "5년",
   all: "전체"
 };
+
+export const defaultHistoryRange = "1y";
 
 export const historyCacheKey = (date: string, range: string) => `${date}:${range}`;
 
@@ -77,6 +82,12 @@ export function historyRangeDays(range: string) {
       return 180;
     case "1y":
       return 365;
+    case "2y":
+      return 365 * 2;
+    case "3y":
+      return 365 * 3;
+    case "5y":
+      return 365 * 5;
     case "1m":
     default:
       return 30;
@@ -167,11 +178,13 @@ export function formatSignedKrw(value: number) {
 }
 
 export function formatPercent(value: number | null | undefined) {
-  return value === null || value === undefined ? "-" : `${value.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}%`;
+  if (value === null || value === undefined) return "-";
+  // "|| 0" turns the -0 of a tiny loss into 0.
+  return `${(Math.round(value * 10) / 10 || 0).toLocaleString("ko-KR")}%`;
 }
 
 export function formatSignedPercent(value: number | null | undefined) {
-  return `${value && value > 0 ? "+" : ""}${formatPercent(value)}`;
+  return `${value && value >= 0.05 ? "+" : ""}${formatPercent(value)}`;
 }
 
 export function formatQuantity(value: number) {
