@@ -1,0 +1,1596 @@
+@layer reset, astryx-base, astryx-theme;
+
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/theme.css";
+
+@font-face {
+  font-family: "Pretendard Variable";
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url("https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/woff2/PretendardVariable.woff2")
+    format("woff2-variations");
+}
+
+/* ---------- Tokens: Astryx overrides first, then the few this app adds ---------- */
+
+:root,
+[data-astryx-theme] {
+  --font-family-body:
+    "Pretendard Variable", Pretendard, Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Malgun Gothic", sans-serif;
+  --font-family-heading: var(--font-family-body);
+
+  --color-accent: #174ea6;
+  --color-accent-muted: #e8effb;
+  --color-text-accent: #174ea6;
+  --color-icon-accent: #174ea6;
+  --color-background-body: #f5f6f8;
+
+  /* Red means profit here, so errors use burnt orange plus an icon. */
+  --color-error: #a34300;
+  --color-error-muted: #fff0e5;
+  --color-on-error-muted: #7a3200;
+  --color-text-error: #a34300;
+
+  /* Every control is at least 44px tall. */
+  --size-element-sm: 44px;
+  --size-element-md: 44px;
+  --size-element-lg: 48px;
+
+  --color-gain: #c9242b;
+  --color-loss: #0a6ebd;
+
+  --chart-1: #174ea6;
+  --chart-2: #1d7a68;
+  --chart-3: #b8651b;
+  --chart-4: #7350b8;
+  --chart-5: #a33e6b;
+  --chart-6: #5b6b7a;
+}
+
+/* ---------- Page ---------- */
+
+body {
+  background: var(--color-background-body);
+}
+
+.appShell {
+  width: min(100%, 1180px);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 0 20px calc(96px + env(safe-area-inset-bottom));
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  font-variant-numeric: tabular-nums;
+}
+
+small,
+.sectionHeader > div:first-child span,
+.insightPanelTitle p,
+.formStepHeader p,
+.fieldHelp,
+.chartNote,
+.emptyText,
+dt,
+em {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-style: normal;
+  font-weight: var(--font-weight-normal);
+}
+
+h2 {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+h3,
+h4,
+strong,
+b,
+dd {
+  font-weight: var(--font-weight-semibold);
+}
+
+.positive {
+  color: var(--color-gain);
+}
+
+.negative {
+  color: var(--color-loss);
+}
+
+.emptyText {
+  display: block;
+  padding: 12px 0;
+}
+
+.appHeader {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  min-height: 60px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -20px 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background-body);
+}
+
+.appHeaderBrand,
+.appHeaderActions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.appHeaderBrand h1 {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.brandMark {
+  color: var(--color-accent);
+}
+
+.headerDate {
+  width: 170px;
+  min-width: 0;
+}
+
+.headerDate * {
+  min-width: 0;
+}
+
+.appHeaderActions > .astryx-segmented-control,
+.headerRefreshButton {
+  flex: 0 0 auto;
+}
+
+.astryx-segmented-control {
+  height: auto;
+  padding: 2px;
+}
+
+.astryx-segmented-control-item {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.astryx-selector-option {
+  min-height: 44px;
+}
+
+.headerRefreshButton span {
+  line-height: 1.2;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.headerRefreshButton b {
+  display: block;
+  font-size: var(--font-size-sm);
+}
+
+.headerRefreshButton small {
+  display: block;
+  font-size: var(--font-size-xs);
+}
+
+.bottomNav {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--color-border);
+  background: var(--color-background-surface);
+}
+
+.bottomNav button {
+  display: grid;
+  min-width: 0;
+  max-width: 140px;
+  min-height: 56px;
+  flex: 1 1 0;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  border-radius: var(--radius-element);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.bottomNav button.active {
+  background: var(--color-accent-muted);
+  color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bottomNav svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Messages stay inside the visible screen however far the page is scrolled. */
+.noticeStack {
+  position: fixed;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 30;
+  display: grid;
+  width: min(560px, calc(100% - 24px));
+  gap: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.notice {
+  box-shadow: var(--shadow-med);
+  pointer-events: auto;
+}
+
+/* ---------- Sections ---------- */
+
+.panel,
+.heroCard,
+.insightHero,
+.insightPanel,
+.simulationHero,
+.assetWorkspace,
+.riskPanel {
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 16px;
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+
+.sectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.sectionHeader > div:first-child {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.sectionControls {
+  display: grid;
+  min-width: 0;
+  flex: 0 1 420px;
+  gap: 8px;
+}
+
+.riskPanel {
+  background: var(--color-warning-muted);
+  color: var(--color-on-warning-muted);
+}
+
+.riskPanel > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Rows inside a section are separated by lines, not by more cards. */
+.assetItem,
+.transactionItem,
+.accountItem,
+.simulationIncomeItem,
+.simulationAssumptionRow,
+.simulationDetailItem,
+.mobileSummaryCard,
+.metricDetailItem,
+.periodCompareRow,
+.performanceRow,
+.dashboardRankRow,
+.riskInsightItem,
+.cashFlowMonthRow,
+.cashFlowInsight,
+.cashFlowReportItem,
+.allocationBreakdownItem,
+.allocationDetailRow,
+.purchaseList li,
+.archivedAccounts li {
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+:is(
+    .assetItem,
+    .transactionItem,
+    .accountItem,
+    .simulationIncomeItem,
+    .mobileSummaryCard,
+    .periodCompareRow,
+    .performanceRow,
+    .dashboardRankRow,
+    .riskInsightItem,
+    .cashFlowMonthRow,
+    .allocationBreakdownItem
+  ):first-child {
+  border-top: 0;
+}
+
+/* Name and description on the left, amount on the right. */
+.assetMain,
+.transactionItem,
+.accountCardTop,
+.simulationIncomeItem,
+.simulationAssumptionRow,
+.simulationAssumptionGroup summary,
+.simulationDetailItem,
+.simulationDetailSectionHeader,
+.simulationPointDetailHeader,
+.mobileSummaryCardHeader,
+.mobileSummaryPrimary,
+.metricDetailHeader,
+.metricDetailItem,
+.metricDetailFooter,
+.metricDetailSectionHeader,
+.performanceRow,
+.dashboardRankMain,
+.dashboardRankMeta,
+.cashFlowMonthHead,
+.cashFlowMonthNet,
+.cashFlowReportItem,
+.allocationDetailRow,
+.allocationSubLegend > div,
+.saveSummary dl > div {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+:is(.assetMain, .transactionItem, .simulationIncomeItem, .simulationAssumptionRow) > div:first-child,
+:is(.simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem) > span:first-child,
+.metricDetailHeader > div:first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:is(
+    .assetMain,
+    .transactionItem,
+    .accountIdentity,
+    .simulationIncomeItem,
+    .simulationAssumptionRow,
+    .simulationDetailItem,
+    .metricDetailItem,
+    .performanceRow,
+    .cashFlowReportItem,
+    .periodCompareRow,
+    .riskInsightItem,
+    .cashFlowInsight
+  )
+  :is(strong, span, small, em, b) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+:is(
+    .assetMain,
+    .transactionItem,
+    .accountIdentity,
+    .simulationIncomeItem,
+    .simulationAssumptionRow,
+    .riskInsightItem,
+    .cashFlowInsight
+  )
+  > div
+  > span,
+:is(.riskInsightItem, .cashFlowInsight) > span {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.assetValue,
+.transactionAmount,
+.metricDetailItem > div,
+:is(.performanceRow, .cashFlowReportItem) > span:last-child,
+.allocationDetailRow > span:last-child {
+  flex: 0 0 auto;
+  max-width: 60%;
+  text-align: right;
+}
+
+.assetValue > span.positive,
+.metricDetailItem em.positive,
+em.positive,
+small.positive {
+  color: var(--color-gain);
+}
+
+.assetValue > span.negative,
+.metricDetailItem em.negative,
+em.negative,
+small.negative {
+  color: var(--color-loss);
+}
+
+.rowActions,
+.simulationIncomeActions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* Small label above its figure. */
+.heroReturns,
+.insightHeroStats,
+.accountCardStats,
+.accountCashStats,
+.simulationDetailMetrics,
+.simulationAssumptionSummary,
+.cashFlowSummaryGrid,
+.cashFlowMonthStats,
+.metricDetailSummary,
+.metricDetailBreakdown,
+.holdingSnapshot {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px 16px;
+}
+
+:is(.accountCardStats, .accountCashStats, .simulationDetailMetrics, .simulationAssumptionSummary, .cashFlowMonthStats) > span > *,
+:is(.insightHeroStats, .cashFlowSummaryGrid) > div > *,
+.heroAssetTotal > * {
+  display: block;
+}
+
+:is(.insightHeroStats, .cashFlowSummaryGrid) > div > span,
+.heroAssetTotal > span,
+.insightHeroCopy > span,
+.simulationHero span,
+.mobileSummaryCardHeader > span,
+.mobileSummaryPrimary > span,
+.mobileSummaryMeta,
+.mobileSummaryAssets span,
+.simulationPointDetailHeader span,
+.metricDetailHeader > div:first-child > span,
+.cashFlowMonthHead > span,
+.cashFlowMonthNet,
+.dashboardRankMeta,
+.cashFlowReportSummary span,
+.simulationFormPanelHeader span,
+.simulationFormPreview span {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* ---------- Overview ---------- */
+
+.heroAssetTotal > strong,
+.simulationHero > div:first-child > strong {
+  display: block;
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.3;
+}
+
+.heroReturns {
+  margin: 8px 0 16px;
+}
+
+.heroReturns dd {
+  font-size: var(--font-size-lg);
+}
+
+.currencySplitBar,
+.liquiditySplitBar,
+.cashFlowStackTrack,
+.allocationBar,
+.dashboardRankBar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-neutral);
+}
+
+.currencySplitBar {
+  height: 12px;
+}
+
+:is(.currencySplitBar, .liquiditySplitBar, .allocationBar, .dashboardRankBar, .cashFlowStackTrack) :is(i, span) {
+  display: block;
+  height: 100%;
+}
+
+.currencySplitBarKrw,
+.currencyDotKrw {
+  background: var(--chart-2);
+}
+
+.currencySplitBarUsd,
+.currencyDotUsd,
+.liquiditySplitBar > span {
+  background: var(--chart-1);
+}
+
+.liquiditySplitBar > i {
+  background: var(--color-border-emphasized);
+}
+
+.heroCurrencyLegend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin-top: 12px;
+}
+
+.heroCurrencyLegend small {
+  display: block;
+}
+
+.heroCurrencyLegend i,
+.allocationName i,
+.allocationSubLegend i,
+.dashboardRankMain i,
+:is(.chartLegend, .simulationLegend) i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  margin-right: 6px;
+  border-radius: var(--radius-full);
+}
+
+.metricGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  text-align: left;
+}
+
+.metric > span:first-child {
+  display: none;
+}
+
+.metric p {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.metric > strong {
+  display: block;
+  font-size: var(--font-size-lg);
+  overflow-wrap: anywhere;
+}
+
+.metric.positive,
+.metric.negative {
+  color: inherit;
+}
+
+.metric.positive > strong {
+  color: var(--color-gain);
+}
+
+.metric.negative > strong {
+  color: var(--color-loss);
+}
+
+.metric small {
+  display: block;
+}
+
+.metric.clickable p::after {
+  content: " ›";
+}
+
+.metric.clickable:hover,
+.metric.selected {
+  border-color: var(--color-accent);
+}
+
+.metricDetailInlineSlot {
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+
+.metricDetailPanel {
+  padding: 16px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  scroll-margin: 76px 0 96px;
+}
+
+.metricDetailHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.metricDetailHeader > div:first-child > * {
+  display: block;
+}
+
+.metricDetailHeader > div:last-child {
+  display: contents;
+}
+
+.metricDetailHeader b {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.metricDetailHeader b {
+  font-size: var(--font-size-lg);
+}
+
+.metricDetailSummary,
+.metricDetailCurrencyNote {
+  margin: 12px 0;
+}
+
+.metricDetailList {
+  max-height: 60vh;
+  margin: 12px 0;
+  overflow-y: auto;
+}
+
+.metricDetailSectionHeader {
+  padding: 8px 0;
+}
+
+.metricDetailItem {
+  flex-wrap: wrap;
+}
+
+.metricDetailItem > span:first-child {
+  flex: 1 1 50%;
+}
+
+.metricDetailBreakdown {
+  width: 100%;
+}
+
+.metricDetailBreakdown dd {
+  font-size: var(--font-size-sm);
+}
+
+.metricDetailFooter {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-emphasized);
+}
+
+.metricCurrencySplitDivider,
+.allocationCurrencySplitDivider {
+  margin: 0 4px;
+  color: var(--color-text-secondary);
+}
+
+.metricCurrencySplitAmount,
+.allocationCurrencySplitAmount {
+  display: inline-block;
+}
+
+.allocationAnalysis {
+  display: grid;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.pieBlock {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+
+.pieChart {
+  width: min(100%, 220px);
+}
+
+.subPieChart {
+  width: 110px;
+  flex: 0 0 110px;
+}
+
+.pieBase,
+.pieSlice,
+.subPieSlice {
+  fill: none;
+  stroke-width: 18;
+}
+
+.pieBase {
+  stroke: var(--color-neutral);
+}
+
+.pieSlice {
+  cursor: pointer;
+}
+
+.pieSlice.active {
+  stroke-width: 23;
+}
+
+.subPieChart :is(.pieBase, .subPieSlice) {
+  stroke-width: 14;
+}
+
+.pieChart text,
+.subPieChart text {
+  fill: var(--color-text-primary);
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+}
+
+.allocationSubChart {
+  width: 100%;
+}
+
+.allocationSubHeader span {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.allocationSubBody {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.allocationSubLegend {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: var(--font-size-sm);
+}
+
+.allocationSubLegend > div {
+  padding: 4px 0;
+}
+
+.allocationBreakdownItem {
+  padding: 0;
+}
+
+.allocationBreakdownItem > button {
+  display: grid;
+  width: 100%;
+  min-height: 56px;
+  grid-template-columns: minmax(0, 1fr) auto 64px;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+  text-align: left;
+}
+
+.allocationBreakdownItem > button > b,
+.allocationAmount {
+  text-align: right;
+}
+
+.allocationBreakdownItem .allocationBar {
+  height: 6px;
+  grid-column: 1 / -1;
+}
+
+.allocationDetails {
+  padding: 0 0 12px 16px;
+}
+
+.allocationDetailRow {
+  font-size: var(--font-size-sm);
+}
+
+.allocationDetailMain > *,
+.allocationDetailStats > span {
+  display: block;
+}
+
+.allocationDetailStats em {
+  margin-right: 6px;
+}
+
+.allocationDetailStats b {
+  display: inline;
+}
+
+/* ---------- Charts ---------- */
+
+.chartWrap,
+.simulationChartWrap {
+  position: relative;
+  max-width: 640px;
+  margin: 0 auto;
+  border-radius: var(--radius-element);
+}
+
+.chartWrap svg,
+.simulationChartWrap svg {
+  width: 100%;
+  touch-action: pan-y;
+}
+
+.chartWrap.isUpdating svg {
+  opacity: 0.5;
+}
+
+.chartUpdateBadge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-muted);
+  color: var(--color-accent);
+  font-size: var(--font-size-xs);
+}
+
+.chartGrid line {
+  stroke: var(--color-border);
+  stroke-width: 0.6;
+}
+
+.chartYAxisTick text,
+.chartFuture text {
+  fill: var(--color-text-secondary);
+  font-size: 7px;
+}
+
+.totalLine,
+.liquidLine,
+.simulationLine {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.totalLine,
+.simulationLine.total {
+  stroke: var(--chart-1);
+}
+
+.liquidLine,
+.simulationLine.liquid {
+  stroke: var(--chart-2);
+}
+
+.simulationLine.locked {
+  stroke: var(--chart-3);
+}
+
+.simulationLine.income {
+  stroke: var(--chart-4);
+}
+
+.totalArea {
+  fill: url("#totalAreaGradient");
+}
+
+.liquidArea {
+  fill: url("#liquidAreaGradient");
+}
+
+.chartMarker {
+  fill: var(--color-background-surface);
+  stroke: var(--chart-2);
+  stroke-width: 0.8;
+}
+
+.simulationChartWrap .chartMarker,
+.activeTotalPoint {
+  stroke: var(--chart-1);
+}
+
+.activeTotalPoint,
+.activeLiquidPoint {
+  fill: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+.activeLiquidPoint {
+  stroke: var(--chart-2);
+}
+
+.chartTooltip line,
+.chartFuture line {
+  stroke: var(--color-text-secondary);
+  stroke-width: 1;
+}
+
+.chartTooltip rect {
+  fill: var(--color-text-primary);
+}
+
+.chartTooltip text {
+  fill: var(--color-background-surface);
+  font-size: 10px;
+}
+
+.chartTooltip .tooltipDate {
+  font-weight: var(--font-weight-semibold);
+}
+
+.chartFuture polyline {
+  stroke-dasharray: 4 4;
+}
+
+.chartAxis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.chartLegend,
+.simulationLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 12px;
+  font-size: var(--font-size-sm);
+}
+
+.legendTotal {
+  background: var(--chart-1);
+}
+
+.legendLiquid {
+  background: var(--chart-2);
+}
+
+.legendLocked {
+  background: var(--chart-3);
+}
+
+.legendIncome {
+  background: var(--chart-4);
+}
+
+.mobileSummaryMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+/* ---------- Insights ---------- */
+
+.insightHero {
+  display: grid;
+  gap: 16px;
+}
+
+.insightHeroCopy p {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.insightHeroStats b,
+.cashFlowSummaryGrid b {
+  font-size: var(--font-size-lg);
+}
+
+.insightGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.insightPanel {
+  margin: 0;
+}
+
+.insightPanel.wide {
+  grid-column: 1 / -1;
+}
+
+.insightPanelTitle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.insightPanelTitle svg {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  color: var(--color-accent);
+}
+
+.riskInsightItem,
+.cashFlowInsight {
+  color: inherit;
+}
+
+:is(.riskInsightItem, .cashFlowInsight).warning,
+.riskInsightItem.negative {
+  padding-left: 12px;
+  border-left: 3px solid var(--color-text-warning);
+}
+
+.periodCompareRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 16px;
+}
+
+.periodCompareRow > em {
+  min-width: 72px;
+  text-align: right;
+}
+
+.dashboardRankBar {
+  height: 6px;
+  margin-top: 6px;
+}
+
+.cashFlowMonthRow {
+  padding: 0;
+}
+
+.cashFlowMonthButton {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+  padding: 12px 0;
+  text-align: left;
+}
+
+.cashFlowMonthStats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.cashFlowStackScale {
+  display: flex;
+}
+
+.cashFlowStackTrack .buy {
+  background: var(--chart-1);
+}
+
+.cashFlowStackTrack .sell {
+  background: var(--chart-3);
+}
+
+.cashFlowStackTrack .dividend {
+  background: var(--chart-2);
+}
+
+.cashFlowStackTrack .deposit {
+  background: var(--chart-6);
+}
+
+.cashFlowMonthList,
+.cashFlowInsights {
+  margin-top: 16px;
+}
+
+.cashFlowReport {
+  padding: 0 0 12px 16px;
+}
+
+.cashFlowReportSummary > * {
+  display: block;
+}
+
+.cashFlowReportSection {
+  margin-top: 12px;
+}
+
+.cashFlowFootnote {
+  margin-top: 12px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* ---------- Assets ---------- */
+
+.assetToolbar {
+  position: sticky;
+  top: 60px;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 0;
+  background: var(--color-background-surface);
+}
+
+/* The filters would cover the form while it is open. */
+.assetWorkspace:has(.tradeEntryPanel) .assetToolbar {
+  position: static;
+}
+
+.tradeEntryPanel {
+  margin: 8px 0 16px;
+  border: 1px solid var(--color-accent);
+  scroll-margin-top: 72px;
+}
+
+.assetMeta {
+  margin-top: 4px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.assetMeta > span {
+  display: inline-block;
+  margin-right: 12px;
+}
+
+.assetItem .rowActions,
+.accountCardActions {
+  margin-top: 0;
+}
+
+.aggregateBadge {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.errorText,
+.transactionItem .transactionWarningBadge {
+  color: var(--color-text-error);
+}
+
+.accountRestrictionBadge,
+.accountRestrictionStatus > * {
+  color: var(--color-text-warning);
+}
+
+.transactionFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 240px);
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.transactionSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.transactionList > button,
+.accountForm > button,
+.assetForm > button {
+  width: 100%;
+}
+
+.transactionAmount > small {
+  white-space: nowrap;
+}
+
+/* ---------- Forms ---------- */
+
+.assetForm,
+.accountForm,
+.simulationForm,
+.accountRestrictionEditor,
+.formSection,
+.maturityPanel {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.formSection + .formSection {
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.formStepHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.formStepHeader > span {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-muted);
+  color: var(--color-accent);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.isAssetEdit .formStepHeader > span {
+  display: none;
+}
+
+.formGrid,
+.accountFormGrid,
+.accountCashEditor,
+.accountRestrictionFields,
+.priceQuantityGrid,
+.simulationForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.formGrid.two,
+.formGrid.equal,
+.accountCashEditor {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.simulationForm > :is(.simulationFormPreview, .simulationFormActions, .formError) {
+  grid-column: 1 / -1;
+}
+
+.searchField,
+.sellQuantityControl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+/* Lines the button up with the input below its label. */
+.searchField > button,
+.sellQuantityControl > button {
+  margin-top: calc(var(--font-size-sm) * 1.5 + 4px);
+}
+
+.tickerResults {
+  display: grid;
+}
+
+.tickerResults button {
+  min-height: 44px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+  text-align: left;
+}
+
+.tickerResults span {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.formNotice,
+.holdingSnapshot,
+.tradePreview,
+.simulationFormPreview {
+  padding: 12px;
+  border-radius: var(--radius-element);
+  background: var(--color-background-body);
+  font-size: var(--font-size-sm);
+}
+
+.saveSummary dl {
+  margin-top: 8px;
+}
+
+.saveSummary dl > div {
+  padding: 4px 0;
+}
+
+.simulationFormPreview > * {
+  display: block;
+}
+
+.simulationFormActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.simulationIncomeToolbar {
+  display: flex;
+  gap: 8px;
+}
+
+.purchaseList li,
+.archivedAccounts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+:is(.purchaseList, .archivedAccounts) li > span {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* ---------- Accounts ---------- */
+
+.accountsWorkspace {
+  display: grid;
+  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.accountIconSelector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.accountIconChoice {
+  position: relative;
+  display: grid;
+  width: 60px;
+  min-height: 60px;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-element);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.accountIconChoice input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.accountIconChoice:has(:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.accountIconChoice.selected {
+  border-color: var(--color-accent);
+  background: var(--color-accent-muted);
+  color: var(--color-accent);
+}
+
+.accountIdentity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.accountIcon {
+  display: grid !important;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border-radius: var(--radius-element);
+  background: var(--color-accent-muted);
+  color: var(--color-accent);
+}
+
+.accountIcon svg,
+.accountIconPreview svg {
+  width: 20px;
+  height: 20px;
+}
+
+.accountItem {
+  display: grid;
+  gap: 8px;
+}
+
+.accountRestrictionStatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  font-size: var(--font-size-sm);
+}
+
+.archivedAccounts summary,
+.simulationAssumptionGroup summary {
+  min-height: 44px;
+  align-items: center;
+  padding: 10px 0;
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+/* ---------- Simulation ---------- */
+
+.simulationHero {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+
+.simulationHero p {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.simulationLiquidity {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+}
+
+.simulationLiquidity > div:first-child {
+  display: flex;
+  justify-content: space-between;
+}
+
+.simulationPointDetail {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.simulationPointDetailHeader > div > * {
+  display: block;
+}
+
+.simulationDetailMetrics {
+  margin: 12px 0;
+}
+
+.simulationDetailSections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px 24px;
+}
+
+.simulationPeriodButton {
+  width: 100%;
+  text-align: left;
+}
+
+.simulationAssumptionGroup {
+  border-top: 1px solid var(--color-border);
+}
+
+.simulationAssumptionSummary {
+  margin-bottom: 12px;
+}
+
+.simulationAssumptionList {
+  padding-left: 16px;
+}
+
+.simulationIncomeItem.editing {
+  background: var(--color-accent-muted);
+}
+
+.simulationFormPanel {
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-emphasized);
+}
+
+.simulationFormPanelHeader {
+  margin-bottom: 12px;
+}
+
+.simulationFormPanelHeader > * {
+  display: block;
+}
+
+/* ---------- Small screens ---------- */
+
+@media (max-width: 760px) {
+  .appShell {
+    padding-inline: 10px;
+  }
+
+  .appHeader {
+    margin-inline: -10px;
+    padding-inline: 10px;
+  }
+
+  /* The title stays for screen readers; the controls need the width. */
+  .appHeader.hasControls .appHeaderBrand {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .appHeader.hasControls .appHeaderActions {
+    width: 100%;
+  }
+
+  .headerDate {
+    width: auto;
+    flex: 1 1 0;
+  }
+
+  .headerRefreshButton {
+    margin-left: auto;
+  }
+
+  .headerRefreshButton {
+    padding-inline: 10px;
+  }
+
+  .headerRefreshButton span:has(> svg) {
+    display: none;
+  }
+
+  .metricGrid,
+  .heroReturns,
+  .accountCardStats,
+  .accountCashStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .allocationAnalysis,
+  .insightGrid,
+  .accountsWorkspace,
+  .transactionFilters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sectionControls {
+    flex-basis: 100%;
+  }
+
+  .astryx-segmented-control-item {
+    padding-inline: 6px;
+  }
+
+  .assetToolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .assetToolbar > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .transactionItem {
+    flex-wrap: wrap;
+  }
+
+  .transactionItem > div:first-child {
+    flex: 1 1 50%;
+  }
+
+  .transactionItem .rowActions {
+    width: 100%;
+  }
+}
+
+/* Tapping the field itself opens the phone's date picker. */
+@media (max-width: 760px) and (pointer: coarse) {
+  .headerDate button {
+    display: none;
+  }
+}
