@@ -1,4 +1,4 @@
-import type { AssetTransaction, AssetValuation, BreakdownItem, HistoryPoint, Summary, TransactionType } from "./types";
+import type { AssetTransaction, AssetType, AssetValuation, BreakdownItem, HistoryPoint, Summary, TransactionType } from "./types";
 import type { DashboardIncomePeriodRow } from "./model";
 import type {
   CashFlowInsight,
@@ -11,7 +11,7 @@ import type {
 } from "./InsightsView";
 import { isZeroQuantityTrade } from "./AssetLists";
 import { type AssetDetailItem, assetDetailItems } from "./Allocation";
-import { compactKrw, compactSignedKrw, formatPercent, nativeTransactionAmount, shiftDate } from "./format";
+import { compactKrw, compactSignedKrw, formatDisplayDate, formatPercent, nativeTransactionAmount, shiftDate } from "./format";
 import { roundNumber } from "./assetRows";
 
 export function performanceRows(assets: AssetValuation[], direction: "top" | "bottom"): PerformanceRow[] {
@@ -31,6 +31,60 @@ export function performanceRows(assets: AssetValuation[], direction: "top" | "bo
       gainKrw: asset.gainKrw,
       gainRate: asset.gainRate
     }));
+}
+
+const investmentTypes: AssetType[] = ["stock", "dividend", "bond"];
+
+/** Deposits and housing barely move, so they would hide how the investments are doing. */
+export function investmentReturnRate(assets: AssetValuation[]) {
+  const investments = assets.filter((asset) => investmentTypes.includes(asset.type));
+  const costKrw = investments.reduce((sum, asset) => sum + asset.costKrw, 0);
+  const gainKrw = investments.reduce((sum, asset) => sum + asset.gainKrw, 0);
+  return costKrw > 0 ? roundNumber((gainKrw / costKrw) * 100, 1) : null;
+}
+
+const todoHorizonDays = 180;
+const bigLossRate = -20;
+
+export type OverviewTodo = { key: string; title: string; detail: string; isUrgent: boolean };
+
+/** Things to act on: failed prices, big losses, then maturities and unlock dates within half a year. */
+export function overviewTodos(assets: AssetValuation[], targetDate: string): OverviewTodo[] {
+  const names = (items: string[]) => {
+    const unique = [...new Set(items)];
+    return unique.length > 1 ? `${unique[0]} 외 ${unique.length - 1}개` : unique[0];
+  };
+  const todos: OverviewTodo[] = [];
+
+  const failed = assets.filter((asset) => asset.lastPriceError);
+  if (failed.length > 0) {
+    todos.push({ key: "price", title: "시세를 갱신하지 못함", detail: names(failed.map((asset) => asset.name)), isUrgent: true });
+  }
+
+  const losses = assetDetailItems(assets.filter((asset) => investmentTypes.includes(asset.type)), 0, 0)
+    .filter((item) => item.gainRate !== null && item.gainRate <= bigLossRate)
+    .sort((a, b) => a.gainKrw - b.gainKrw);
+  if (losses.length > 0) {
+    todos.push({ key: "loss", title: "손실이 큰 종목", detail: names(losses.map((item) => item.name)), isUrgent: true });
+  }
+
+  const horizon = shiftDate(targetDate, todoHorizonDays);
+  const events = new Map<string, { date: string; title: string; names: string[] }>();
+  for (const asset of assets) {
+    const matures = asset.maturityDate !== null && !asset.maturedAt;
+    const date = matures ? asset.maturityDate! : asset.effectiveLiquidFrom;
+    if (date <= targetDate || date > horizon) continue;
+    const title = matures ? "만기" : "매도 제한 해제";
+    const event = events.get(`${date}:${title}`) ?? { date, title, names: [] };
+    event.names.push(asset.name);
+    events.set(`${date}:${title}`, event);
+  }
+  for (const [key, event] of [...events].sort(([, a], [, b]) => a.date.localeCompare(b.date))) {
+    const days = Math.round((Date.parse(event.date) - Date.parse(targetDate)) / 86_400_000);
+    todos.push({ key, title: `${event.title} D-${days}`, detail: `${names(event.names)} · ${formatDisplayDate(event.date)}`, isUrgent: false });
+  }
+
+  return todos.slice(0, 4);
 }
 
 export function previousHistoryPoint(points: HistoryPoint[], targetDate: string) {

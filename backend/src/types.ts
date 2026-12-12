@@ -63,6 +63,13 @@ export type AssetValuation = AssetWithAccount & {
   liquidityBlockReason: "liquid" | "asset" | "account";
 };
 
+export type DayChange = {
+  since: string;
+  priceKrw: number;
+  fxKrw: number;
+  movers: Array<{ key: string; name: string; changeKrw: number; rate: number }>;
+};
+
 export type AssetQuantityHistory = {
   assetId: string;
   date: string;

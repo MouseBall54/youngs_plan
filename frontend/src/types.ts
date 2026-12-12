@@ -80,6 +80,13 @@ export type BreakdownItem = {
   liquidValueKrw: number;
 };
 
+export type DayChange = {
+  since: string;
+  priceKrw: number;
+  fxKrw: number;
+  movers: Array<{ key: string; name: string; changeKrw: number; rate: number }>;
+};
+
 export type Summary = {
   date: string;
   totalValueKrw: number;
@@ -102,6 +109,8 @@ export type Summary = {
   byTypeDetails: BreakdownItem[];
   byAccountDetails: BreakdownItem[];
   assets: AssetValuation[];
+  /** Missing on screens saved before this figure existed. */
+  dayChange?: DayChange | null;
 };
 
 export type HistoryPoint = {

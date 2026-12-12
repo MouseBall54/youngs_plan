@@ -247,8 +247,7 @@ dd {
 .insightHero,
 .insightPanel,
 .simulationHero,
-.assetWorkspace,
-.riskPanel {
+.assetWorkspace {
   min-width: 0;
   margin-bottom: 12px;
   padding: 16px;
@@ -274,17 +273,6 @@ dd {
   display: grid;
   min-width: 0;
   flex: 0 1 420px;
-  gap: 8px;
-}
-
-.riskPanel {
-  background: var(--color-warning-muted);
-  color: var(--color-on-warning-muted);
-}
-
-.riskPanel > div {
-  display: flex;
-  align-items: center;
   gap: 8px;
 }
 
@@ -489,7 +477,19 @@ small.negative {
 }
 
 .heroReturns {
-  margin: 8px 0 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.overviewHighlights h2 {
+  margin-bottom: 8px;
+}
+
+.overviewHighlights {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
 }
 
 .heroReturns dd {
@@ -558,7 +558,7 @@ small.negative {
 
 .metricGrid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -687,13 +687,11 @@ small.negative {
   border-top: 1px solid var(--color-border-emphasized);
 }
 
-.metricCurrencySplitDivider,
 .allocationCurrencySplitDivider {
   margin: 0 4px;
   color: var(--color-text-secondary);
 }
 
-.metricCurrencySplitAmount,
 .allocationCurrencySplitAmount {
   display: inline-block;
 }
@@ -789,6 +787,18 @@ small.negative {
   gap: 8px 12px;
   padding: 12px 0;
   text-align: left;
+}
+
+.allocationListHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 64px;
+  gap: 12px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.allocationListHeader > :last-child {
+  text-align: right;
 }
 
 .allocationBreakdownItem > button > b,
@@ -1546,12 +1556,16 @@ small.negative {
   }
 
   .metricGrid,
-  .heroReturns,
   .accountCardStats,
   .accountCashStats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .metric:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .overviewHighlights,
   .allocationAnalysis,
   .insightGrid,
   .accountsWorkspace,

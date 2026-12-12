@@ -205,6 +205,8 @@ export type MetricTone = "neutral" | "positive" | "negative" | "warning";
 export type MetricTile = {
   key: string;
   detailKey?: string;
+  /** Details opened from this tile, when it has more than one: key and tab label. */
+  detailViews?: Record<string, string>;
   title: string;
   value: ReactNode;
   detail?: string;

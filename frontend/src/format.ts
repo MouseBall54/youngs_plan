@@ -170,6 +170,10 @@ export function formatPercent(value: number | null | undefined) {
   return value === null || value === undefined ? "-" : `${value.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}%`;
 }
 
+export function formatSignedPercent(value: number | null | undefined) {
+  return `${value && value > 0 ? "+" : ""}${formatPercent(value)}`;
+}
+
 export function formatQuantity(value: number) {
   return value.toLocaleString("ko-KR", { maximumFractionDigits: 6 });
 }

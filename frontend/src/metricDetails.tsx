@@ -40,54 +40,6 @@ import type {
 import { expandSimulationIncomeEvents, simulationLockedItemMeta } from "./simulationModel";
 import { formatNativeAmount } from "./assetRows";
 
-export function overviewUnrealizedMetricDisplay(
-  summary: Summary | null,
-  breakdown: OverviewCurrencyBreakdown | null,
-  currencyView: RealizedGainCurrencyView
-): { value: ReactNode; detail?: string; tone: MetricTone } {
-  if (!summary || !breakdown) {
-    return { value: compactSignedKrw(0), detail: "데이터 대기 중", tone: "neutral" };
-  }
-
-  if (currencyView === "native") {
-    return {
-      value: formatCurrencySplitGain(breakdown.krw.gainKrw, breakdown.usd.gainNative),
-      detail: `원화 환산 총액 ${compactSignedKrw(summary.unrealizedGainKrw)}`,
-      tone: metricValueTone(summary.unrealizedGainKrw)
-    };
-  }
-
-  return {
-    value: compactSignedKrw(summary.unrealizedGainKrw),
-    detail: "USD 자산 환율 반영",
-    tone: metricValueTone(summary.unrealizedGainKrw)
-  };
-}
-
-export function overviewRealizedMetricDisplay(
-  summary: Summary | null,
-  breakdown: RealizedCurrencyBreakdown,
-  currencyView: RealizedGainCurrencyView
-): { value: ReactNode; detail?: string; tone: MetricTone } {
-  if (!summary) {
-    return { value: compactSignedKrw(0), detail: "데이터 대기 중", tone: "neutral" };
-  }
-
-  if (currencyView === "native") {
-    return {
-      value: formatCurrencySplitGain(breakdown.krwGainKrw, breakdown.usdGainNative),
-      detail: `원화 환산 총액 ${compactSignedKrw(summary.realizedGainKrw)}`,
-      tone: metricValueTone(summary.realizedGainKrw)
-    };
-  }
-
-  return {
-    value: compactSignedKrw(summary.realizedGainKrw),
-    detail: "USD 거래 환율 반영",
-    tone: metricValueTone(summary.realizedGainKrw)
-  };
-}
-
 export function overviewTotalIncomeDetail(summary: Summary | null) {
   if (!summary) return "데이터 대기 중";
 
@@ -101,22 +53,6 @@ export function overviewTotalIncomeDetail(summary: Summary | null) {
   }
 
   return parts.join(" · ");
-}
-
-function metricValueTone(value: number): MetricTone {
-  if (value > 0) return "positive";
-  if (value < 0) return "negative";
-  return "neutral";
-}
-
-function formatCurrencySplitGain(krwGainKrw: number, usdGainNative: number) {
-  return (
-    <span className="metricCurrencySplitValue">
-      <span className={`metricCurrencySplitAmount ${gainClass(usdGainNative)}`}>{formatSignedUsd(usdGainNative)}</span>
-      <span className="metricCurrencySplitDivider">·</span>
-      <span className={`metricCurrencySplitAmount ${gainClass(krwGainKrw)}`}>{compactSignedKrw(krwGainKrw)}</span>
-    </span>
-  );
 }
 
 export function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransaction[], basisDate: string) {

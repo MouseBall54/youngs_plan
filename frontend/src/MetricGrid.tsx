@@ -2,6 +2,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Fragment, ReactNode, useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import type { MetricDetail, MetricDetailFormat, MetricDetailRow, MetricTile, MetricTone, RealizedGainCurrencyView } from "./model";
+import { Segmented } from "./ui";
 import { formatMetricDetailAmount, metricDetailRowClass } from "./metricDetails";
 import { formatDisplayDate, formatSignedKrw, formatSignedUsd, gainClass } from "./format";
 
@@ -75,7 +76,9 @@ export function MetricGrid({
   return (
     <section className={className} aria-label={ariaLabel}>
       {metrics.map((metric) => {
-        const isSelected = Boolean(metric.detailKey && activeMetric === metric.detailKey);
+        const isSelected = Boolean(
+          metric.detailKey && activeMetric && (activeMetric === metric.detailKey || metric.detailViews?.[activeMetric])
+        );
         const panelId = metric.detailKey ? `${detailPanelIdPrefix}-${metric.detailKey}` : undefined;
         const showDetail = Boolean(isSelected && activeDetail);
 
@@ -90,11 +93,11 @@ export function MetricGrid({
               selected={showDetail}
               expanded={showDetail}
               controlsId={showDetail ? panelId : undefined}
-              onClick={metric.detailKey && !metric.disabled ? () => onToggle(metric.detailKey as string) : undefined}
+              onClick={metric.detailKey && !metric.disabled ? () => (isSelected ? onClose() : onToggle(metric.detailKey as string)) : undefined}
             />
             {showDetail && activeDetail && panelId && (
               <div className="metricDetailInlineSlot">
-                <MetricDetailPanel id={panelId} detail={activeDetail} currencyView={currencyView} onClose={onClose} />
+                <MetricDetailPanel id={panelId} detail={activeDetail} views={metric.detailViews} currencyView={currencyView} onSelectView={onToggle} onClose={onClose} />
               </div>
             )}
           </Fragment>
@@ -107,12 +110,16 @@ export function MetricGrid({
 function MetricDetailPanel({
   id,
   detail,
+  views,
   currencyView,
+  onSelectView,
   onClose
 }: {
   id?: string;
   detail: MetricDetail;
+  views?: Record<string, string>;
   currencyView?: RealizedGainCurrencyView | null;
+  onSelectView: (metricKey: string) => void;
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLElement | null>(null);
@@ -138,6 +145,7 @@ function MetricDetailPanel({
 
   return (
     <section id={id} ref={panelRef} className="metricDetailPanel" aria-label={`${detail.title} 상세 내역`}>
+      {views && <Segmented label="상세 내역 종류" options={views} value={detail.key} onChange={onSelectView} />}
       <div className="metricDetailHeader">
         <div>
           <span>{formatDisplayDate(detail.basisDate)} 기준</span>

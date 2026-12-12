@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateAssetValueKrw, summarizeByDate } from "../src/valuation.js";
+import { dayChange, estimateAssetValueKrw, summarizeByDate } from "../src/valuation.js";
 import type { AssetWithAccount } from "../src/types.js";
 
 const baseAsset: AssetWithAccount = {
@@ -220,5 +220,54 @@ describe("valuation", () => {
     expect(native("2026-06-02")).toBe(50 * 20);
     expect(native("2026-06-03")).toBe(70 * 20);
     expect(native("2026-06-04")).toBe(90 * 10);
+  });
+
+  describe("dayChange", () => {
+    const stock: AssetWithAccount = { ...baseAsset, valuationDate: "2026-01-02", currentValue: 110, fxRateToKrw: 1300 };
+    const price = (ticker: string, market: "us" | "domestic", priceDate: string, closePrice: number) => ({
+      market, ticker, priceDate, closePrice, currency: "USD", source: "yahoo" as const, createdAt: "", updatedAt: ""
+    });
+    const rate = (rateDate: string, value: number) => ({
+      baseCurrency: "USD", quoteCurrency: "KRW", rateDate, rate: value, source: "yahoo" as const, createdAt: "", updatedAt: ""
+    });
+    // Thursday and Friday, looked at on Sunday.
+    const data = {
+      prices: [price("AAPL", "us", "2026-12-10", 100), price("AAPL", "us", "2026-12-11", 110)],
+      fxRates: [rate("2026-12-10", 1200), rate("2026-12-12", 1300)],
+      currentFrom: "2026-12-13"
+    };
+    const on = (assets: AssetWithAccount[], date = "2026-12-13", history: Parameters<typeof dayChange>[2] = data) =>
+      dayChange(summarizeByDate(assets, date, {}, history).assets, date, history);
+
+    it("compares the last two trading days even at the weekend, and splits price from exchange rate", () => {
+      expect(on([stock])).toEqual({
+        since: "2026-12-10",
+        priceKrw: 10 * 10 * 1300,
+        fxKrw: 10 * 100 * 100,
+        movers: [{ key: "us:AAPL", name: "AAPL", changeKrw: 130_000, rate: 10 }]
+      });
+    });
+
+    it("adds up to the change in total value", () => {
+      const cash = { ...stock, id: "cash", type: "cash" as const, ticker: null, quantity: null, averageCost: null, currentValue: 500 };
+      const change = on([stock, cash])!;
+      expect(change.priceKrw + change.fxKrw).toBe((10 * 110 + 500) * 1300 - (10 * 100 + 500) * 1200);
+    });
+
+    it("starts from the purchase price for something bought since", () => {
+      const bought = { ...stock, valuationDate: "2026-12-11", averageCost: 108, purchaseFxRateToKrw: 1290 };
+      expect(on([bought])).toMatchObject({ priceKrw: 10 * 2 * 1300, fxKrw: 10 * 108 * 10 });
+    });
+
+    it("ignores a ticker that has not traded for days", () => {
+      const halted = { ...stock, id: "halted", name: "Halted", ticker: "HALT" };
+      const prices = [...data.prices, price("HALT", "us", "2026-11-30", 50), price("HALT", "us", "2026-12-01", 110)];
+      expect(on([stock, halted], "2026-12-13", { ...data, prices })?.movers.map((mover) => mover.name)).toEqual(["AAPL"]);
+    });
+
+    it("has nothing to compare without two prices", () => {
+      expect(on([stock], "2026-12-10")).toBeNull();
+      expect(on([{ ...stock, ticker: null }])).toBeNull();
+    });
   });
 });

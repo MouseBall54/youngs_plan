@@ -5,11 +5,8 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  AlertTriangle,
-  Banknote,
   BarChart3,
   CircleDollarSign,
-  Landmark,
   LineChart,
   Plus,
   RefreshCw,
@@ -39,7 +36,7 @@ import {
   updateTransaction
 } from "./api";
 import { type FieldErrors, hasSaleRestrictionFormChanged, normalizeNumberFields, type OriginalFx, originalFxRate } from "./assetFormState";
-import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
+import { buildOverviewCurrencyBreakdown } from "./currencySummary";
 import type {
   Account,
   AssetPosition,
@@ -61,6 +58,7 @@ import {
   formatKrw,
   formatPercent,
   formatSignedKrw,
+  formatSignedPercent,
   gainClass,
   historyCacheKey,
   priceAgeText,
@@ -101,10 +99,9 @@ import { historyPointsForRange, TimelineChart } from "./TimelineChart";
 import { AccountBreakdownList, AllocationAnalysis, CurrencyComposition } from "./Allocation";
 import {
   buildSummaryMetricDetails,
-  overviewRealizedMetricDisplay,
-  overviewTotalIncomeDetail,
-  overviewUnrealizedMetricDisplay
+  overviewTotalIncomeDetail
 } from "./metricDetails";
+import { dashboardIncomePeriodRows, investmentReturnRate, overviewTodos } from "./insights";
 import { MetricGrid } from "./MetricGrid";
 import {
   buildSimulation,
@@ -152,7 +149,7 @@ export function App() {
   const [isSearchingTickers, setIsSearchingTickers] = useState(false);
   const [isLoadingFx, setIsLoadingFx] = useState(false);
   const [transactionMode, setTransactionMode] = useState<TransactionMode>("buy");
-  const [overviewCurrencyView, setOverviewCurrencyView] = useState<RealizedGainCurrencyView>("native");
+  const [overviewCurrencyView, setOverviewCurrencyView] = useState<RealizedGainCurrencyView>("krw");
   const showKrwForUsd = overviewCurrencyView === "krw";
   const [isTradePanelOpen, setIsTradePanelOpen] = useState(false);
   const [assetSearchInput, setAssetSearchInput] = useState("");
@@ -530,7 +527,6 @@ export function App() {
   }, [summary]);
   const accountCashById = useMemo(() => buildAccountCashSummaries(currentAssets), [currentAssets]);
   const latestUsdFxRate = useMemo(() => latestUsdFxRateFromAssets(currentAssets), [currentAssets]);
-  const problemAssets = useMemo(() => displayedAssets.filter((asset) => asset.lastPriceError), [displayedAssets]);
   const liquidityRatio = summary?.liquidRatio ?? 0;
 
 
@@ -542,42 +538,31 @@ export function App() {
     () => (summary ? buildOverviewCurrencyBreakdown(summary.assets, summary.totalValueKrw, summary.totalCostKrw) : null),
     [summary]
   );
-  const overviewRealizedCurrencyBreakdown = useMemo(() => buildRealizedCurrencyBreakdown(transactions, targetDate), [transactions, targetDate]);
   const overviewMetricDetails = useMemo(
     () => (summary ? buildSummaryMetricDetails(summary, transactions, targetDate) : new Map<string, MetricDetail>()),
     [summary, transactions, targetDate]
   );
   const activeOverviewDetail = activeOverviewMetric ? overviewMetricDetails.get(activeOverviewMetric) ?? null : null;
-  const overviewUnrealizedDisplay = overviewUnrealizedMetricDisplay(summary, overviewCurrencyBreakdown, overviewCurrencyView);
-  const overviewRealizedDisplay = overviewRealizedMetricDisplay(summary, overviewRealizedCurrencyBreakdown, overviewCurrencyView);
   const overviewMetrics: MetricTile[] = [
     {
       key: "liquid",
       detailKey: "liquid",
+      detailViews: { liquid: "현금화 가능", locked: "제한 자산" },
       title: "현금화 가능",
       value: compactKrw(summary?.liquidValueKrw ?? 0),
-      detail: `${formatPercent(liquidityRatio)} 즉시 대응 가능`,
+      detail: `전체의 ${formatPercent(liquidityRatio)} · 제한 ${compactKrw(summary?.lockedValueKrw ?? 0)}`,
       icon: <CircleDollarSign />,
-      disabled: !summary
-    },
-    {
-      key: "locked",
-      detailKey: "locked",
-      title: "제한 자산",
-      value: compactKrw(summary?.lockedValueKrw ?? 0),
-      detail: `계좌 ${compactKrw(summary?.accountLockedValueKrw ?? 0)} · 자산 ${compactKrw(summary?.assetLockedValueKrw ?? 0)}`,
-      icon: <Landmark />,
-      tone: "warning",
       disabled: !summary
     },
     {
       key: "total-income",
       detailKey: "total-income",
+      detailViews: { "total-income": "구성", unrealized: "평가", realized: "실현", dividend: "배당" },
       title: "누적 손익",
-      value: compactSignedKrw(summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0),
+      value: compactSignedKrw(summary?.totalIncomeKrw ?? 0),
       detail: overviewTotalIncomeDetail(summary),
       icon: <LineChart />,
-      tone: (summary?.totalIncomeKrw ?? summary?.totalGainKrw ?? 0) >= 0 ? "positive" : "negative",
+      tone: (summary?.totalIncomeKrw ?? 0) >= 0 ? "positive" : "negative",
       disabled: !summary
     },
     {
@@ -588,37 +573,15 @@ export function App() {
       detail: "지금 보유한 자산의 매수 원가",
       icon: <WalletCards />,
       disabled: !summary
-    },
-    {
-      key: "unrealized",
-      detailKey: "unrealized",
-      title: "평가손익",
-      value: overviewUnrealizedDisplay.value,
-      detail: overviewUnrealizedDisplay.detail,
-      icon: <LineChart />,
-      tone: overviewUnrealizedDisplay.tone,
-      disabled: !summary
-    },
-    {
-      key: "realized",
-      detailKey: "realized",
-      title: "실현손익",
-      value: overviewRealizedDisplay.value,
-      detail: overviewRealizedDisplay.detail,
-      icon: <Banknote />,
-      tone: overviewRealizedDisplay.tone,
-      disabled: !summary
-    },
-    {
-      key: "dividend",
-      detailKey: "dividend",
-      title: "배당수익",
-      value: compactSignedKrw(summary?.dividendIncomeKrw ?? 0),
-      icon: <CircleDollarSign />,
-      tone: "positive",
-      disabled: !summary
     }
   ];
+  const dayChange = summary?.dayChange ?? null;
+  const dayChangeKrw = dayChange ? dayChange.priceKrw + dayChange.fxKrw : null;
+  const monthChangeKrw = summary
+    ? dashboardIncomePeriodRows(summary, comparisonHistory, targetDate).find((row) => row.label === "1개월")?.deltaKrw ?? null
+    : null;
+  const investmentRate = summary ? investmentReturnRate(summary.assets) : null;
+  const todos = summary ? overviewTodos(summary.assets, targetDate) : [];
   const editingAssetPurchases = editingAssetId
     ? transactions.filter((item) => item.transactionType === "buy" && item.assetId !== null && editingAssetLotIds.includes(item.assetId))
     : [];
@@ -1151,17 +1114,49 @@ export function App() {
               </div>
               <dl className="heroReturns">
                 <div>
-                  <dt>보유 종목 수익률</dt>
-                  <dd className={gainClass(summary?.unrealizedGainKrw ?? 0)}>{formatPercent(summary?.totalGainRate)}</dd>
+                  <dt>직전 거래일 대비</dt>
+                  <dd className={gainClass(dayChangeKrw ?? 0)}>{dayChangeKrw === null ? "-" : compactSignedKrw(dayChangeKrw)}</dd>
                 </div>
                 <div>
-                  <dt>누적 손익 (실현·배당 포함)</dt>
-                  <dd className={gainClass(summary?.totalIncomeKrw ?? 0)}>{compactSignedKrw(summary?.totalIncomeKrw ?? 0)}</dd>
+                  <dt>최근 1개월</dt>
+                  <dd className={gainClass(monthChangeKrw ?? 0)}>{monthChangeKrw === null ? "-" : compactSignedKrw(monthChangeKrw)}</dd>
+                </div>
+                <div>
+                  <dt>투자 수익률</dt>
+                  <dd className={gainClass(investmentRate ?? 0)}>{formatSignedPercent(investmentRate)}</dd>
                 </div>
               </dl>
-              {overviewCurrencyBreakdown && <CurrencyComposition breakdown={overviewCurrencyBreakdown} />}
+              <small>손익은 환율 변화까지 포함합니다. 수익률은 주식·배당주·채권 기준입니다.</small>
             </div>
           </section>
+
+          <div className="overviewHighlights">
+            <section className="panel">
+              <h2>챙길 일</h2>
+              {todos.length === 0 && <span className="emptyText">반년 안에 챙길 일이 없습니다.</span>}
+              {todos.map((todo) => (
+                <div className={todo.isUrgent ? "riskInsightItem warning" : "riskInsightItem"} key={todo.key}>
+                  <strong>{todo.title}</strong>
+                  <span>{todo.detail}</span>
+                </div>
+              ))}
+            </section>
+            <section className="panel">
+              <h2>많이 움직인 종목</h2>
+              {!dayChange?.movers.length && <span className="emptyText">직전 거래일과 비교할 시세가 없습니다.</span>}
+              {dayChange?.movers.slice(0, 3).map((mover) => (
+                <div className="performanceRow" key={mover.key}>
+                  <span>
+                    <strong>{mover.name}</strong>
+                  </span>
+                  <span>
+                    <b className={gainClass(mover.changeKrw)}>{compactSignedKrw(mover.changeKrw)}</b>
+                    <em className={gainClass(mover.changeKrw)}>{formatSignedPercent(mover.rate)}</em>
+                  </span>
+                </div>
+              ))}
+            </section>
+          </div>
 
           <MetricGrid
             className="metricGrid"
@@ -1175,16 +1170,6 @@ export function App() {
             onClose={() => setActiveOverviewMetric(null)}
           />
 
-          {problemAssets.length > 0 && (
-            <section className="riskPanel" aria-label="확인 필요한 자산">
-              <div>
-                <AlertTriangle size={18} />
-                <strong>확인 필요 {problemAssets.length}개</strong>
-              </div>
-              <span>{problemAssets.slice(0, 2).map((asset) => asset.name).join(", ")} 시세 업데이트 오류</span>
-            </section>
-          )}
-
           <section className="panel analysisPanel">
             <div className="sectionHeader">
               <div>
@@ -1192,6 +1177,7 @@ export function App() {
                 <span>분류를 누르면 세부 종목을 보여 줍니다.</span>
               </div>
             </div>
+            {overviewCurrencyBreakdown && <CurrencyComposition breakdown={overviewCurrencyBreakdown} />}
             <AllocationAnalysis
               items={summary?.byTypeDetails ?? []}
               assets={summary?.assets ?? []}
@@ -1222,7 +1208,7 @@ export function App() {
             <div className="sectionHeader">
               <div>
                 <h2>계좌 구분</h2>
-                <span>계좌별 평가액</span>
+                <span>계좌를 누르면 보유 종목을 보여 줍니다.</span>
               </div>
             </div>
             <AccountBreakdownList items={summary?.byAccountDetails ?? []} assets={summary?.assets ?? []} currencyView={overviewCurrencyView} />
