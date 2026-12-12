@@ -103,15 +103,15 @@ export function dashboardIncomePeriodRows(summary: Summary, points: HistoryPoint
       date: point.date,
       valueKrw: point.totalIncomeKrw,
       deltaKrw,
-      rate: dashboardIncomeChangeRate(deltaKrw, point.totalIncomeKrw)
+      rate: periodReturnRate(deltaKrw, point.totalValueKrw, summary.totalValueKrw)
     };
   });
 }
 
-function dashboardIncomeChangeRate(deltaKrw: number, baseKrw: number) {
-  if (baseKrw === 0) return deltaKrw === 0 ? 0 : null;
-  if (baseKrw < 0) return null;
-  return roundNumber((deltaKrw / baseKrw) * 100, 1);
+/** Simple Dietz return: profit over the assets held, counting money moved in or out for half of the period. */
+function periodReturnRate(gainKrw: number, startKrw: number, endKrw: number) {
+  const averageAssetsKrw = startKrw + (endKrw - startKrw - gainKrw) / 2;
+  return averageAssetsKrw > 0 ? roundNumber((gainKrw / averageAssetsKrw) * 100, 1) : null;
 }
 
 export function buildTransactionFlow(transactions: AssetTransaction[]): TransactionFlowSummary {

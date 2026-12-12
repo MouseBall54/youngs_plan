@@ -118,7 +118,7 @@ export function ComparisonDashboardView({
         </article>
 
         <article className="insightPanel">
-          <PanelTitle icon={<TrendingUp />} title="누적 손익 변화" detail="그날 이후 늘거나 줄어든 손익" />
+          <PanelTitle icon={<TrendingUp />} title="누적 손익 변화" detail="그날 이후 늘거나 줄어든 손익. %는 기간 평균 총자산 대비입니다." />
           <DashboardIncomeChangeCompare rows={incomePeriodRows} />
         </article>
 
@@ -462,7 +462,7 @@ function DashboardIncomeChangeCompare({ rows }: { rows: DashboardIncomePeriodRow
             <strong>{row.label}</strong>
             <small>
               {row.date && row.valueKrw !== null
-                ? `${formatDisplayDate(row.date)} · 기준 ${compactSignedKrw(row.valueKrw)}`
+                ? `${formatDisplayDate(row.date)} · 당시 누적 ${compactSignedKrw(row.valueKrw)}`
                 : "데이터 부족"}
             </small>
           </span>
@@ -470,17 +470,10 @@ function DashboardIncomeChangeCompare({ rows }: { rows: DashboardIncomePeriodRow
             {row.deltaKrw === null ? "-" : compactSignedKrw(row.deltaKrw)}
           </b>
           <em className={row.deltaKrw === null ? "" : gainClass(row.deltaKrw)}>
-            {formatDashboardIncomeChangeRate(row)}
+            {row.rate === null ? "-" : formatPercent(row.rate)}
           </em>
         </div>
       ))}
     </div>
   );
-}
-
-function formatDashboardIncomeChangeRate(row: DashboardIncomePeriodRow) {
-  if (row.deltaKrw === null) return "비교 불가";
-  if (row.rate !== null) return formatPercent(row.rate);
-  if (row.valueKrw === 0 && row.deltaKrw > 0) return "신규 수익";
-  return "비율 불가";
 }
