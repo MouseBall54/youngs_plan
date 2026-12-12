@@ -126,7 +126,7 @@ export function buildRealizedCurrencyBreakdown(
       if (row.currency === "USD") {
         acc.usdGainKrw += row.gainKrw;
         acc.usdGainNative += row.gainNative;
-        acc.usdCostNative += row.buyTotalNative;
+        if (!row.isCashExchange) acc.usdCostNative += row.buyTotalNative;
         acc.usdPriceGainKrw += row.priceGainKrw;
         acc.usdExchangeGainKrw += row.exchangeGainKrw;
       } else {

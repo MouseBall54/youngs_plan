@@ -85,9 +85,9 @@ export async function searchTickers(query: string, market: AssetMarket): Promise
       name: quote.longname || quote.shortname || quote.symbol || "",
       exchange: quote.exchDisp || quote.exchange || null,
       market: inferMarket(quote.symbol ?? ""),
-      currency: inferMarket(quote.symbol ?? "") === "us" ? "USD" : "KRW"
+      currency: inferCurrency(quote.symbol ?? "")
     }))
-    .filter((quote) => quote.market === market)
+    .filter((quote): quote is TickerSearchResult => quote.market === market && quote.currency !== null)
     .slice(0, 8);
 
   return mergeTickerResults([...localResults, ...yahooResults]).slice(0, 8);
@@ -106,36 +106,14 @@ export async function fetchUsdKrwRate(date?: string): Promise<FxQuote> {
     throw new Error(`환율 조회 실패 (${response.status})`);
   }
 
-  const body = (await response.json()) as {
-    chart?: {
-      result?: Array<{
-        timestamp?: number[];
-        indicators?: {
-          quote?: Array<{
-            close?: Array<number | null>;
-          }>;
-        };
-      }>;
-    };
-  };
-
-  const result = body.chart?.result?.[0];
-  const closes = result?.indicators?.quote?.[0]?.close ?? [];
-  const timestamps = result?.timestamp ?? [];
-  const targetTime = date ? Date.parse(`${date}T23:59:59.999Z`) : Number.POSITIVE_INFINITY;
-
-  for (let index = closes.length - 1; index >= 0; index -= 1) {
-    const close = closes[index];
-    const timestamp = (timestamps[index] ?? 0) * 1000;
-    if (timestamp <= targetTime && close !== null && close !== undefined && Number.isFinite(close) && close > 0) {
-      return {
-        rate: close,
-        date: new Date(timestamp).toISOString().slice(0, 10)
-      };
-    }
+  const quote = parseYahooDailyCloses(await response.json(), "KRW=X")
+    .filter((item) => !date || item.date <= date)
+    .at(-1);
+  if (!quote) {
+    throw new Error("환율 데이터를 찾지 못했습니다.");
   }
 
-  throw new Error("환율 데이터를 찾지 못했습니다.");
+  return { rate: quote.price, date: quote.date };
 }
 
 export async function fetchHistoricalQuotes(
@@ -212,6 +190,8 @@ function yahooFxHistoryUrl(date: string) {
 function yahooChartUrl(symbol: string, startDate: string, endDate: string) {
   const start = new Date(`${startDate}T00:00:00.000Z`);
   const end = new Date(`${endDate}T00:00:00.000Z`);
+  // A session can open on the previous UTC day, so ask for one extra day and let callers filter by date.
+  start.setUTCDate(start.getUTCDate() - 1);
   end.setUTCDate(end.getUTCDate() + 1);
   const period1 = Math.floor(start.getTime() / 1000);
   const period2 = Math.floor(end.getTime() / 1000);
@@ -244,6 +224,7 @@ function parseYahooDailyCloses(body: unknown, symbol: string): MarketQuote[] {
   const parsed = body as {
     chart?: {
       result?: Array<{
+        meta?: { currency?: string; exchangeTimezoneName?: string };
         timestamp?: number[];
         indicators?: {
           quote?: Array<{
@@ -257,14 +238,17 @@ function parseYahooDailyCloses(body: unknown, symbol: string): MarketQuote[] {
   const result = parsed.chart?.result?.[0];
   const closes = result?.indicators?.quote?.[0]?.close ?? [];
   const timestamps = result?.timestamp ?? [];
+  const unit = minorCurrencyUnits[result?.meta?.currency ?? ""] ?? 1;
+  // Daily bars are stamped with the exchange's local session start, not with a UTC date.
+  const exchangeDate = new Intl.DateTimeFormat("sv-SE", { timeZone: result?.meta?.exchangeTimezoneName ?? "UTC" });
   const rows: MarketQuote[] = [];
 
   for (let index = 0; index < closes.length; index += 1) {
     const close = closes[index];
     if (close !== null && close !== undefined && Number.isFinite(close) && close > 0) {
       rows.push({
-        price: close,
-        date: new Date((timestamps[index] ?? Date.now() / 1000) * 1000).toISOString().slice(0, 10),
+        price: close / unit,
+        date: exchangeDate.format(new Date((timestamps[index] ?? Date.now() / 1000) * 1000)),
         symbol,
         source: "yahoo"
       });
@@ -272,6 +256,21 @@ function parseYahooDailyCloses(body: unknown, symbol: string): MarketQuote[] {
   }
 
   return rows;
+}
+
+// Yahoo quotes some exchanges in 1/100 of the currency (pence, cents, agorot).
+const minorCurrencyUnits: Record<string, number> = { GBp: 100, ZAc: 100, ILA: 100 };
+
+const currencyBySuffix: Record<string, string> = {
+  KS: "KRW", KQ: "KRW", T: "JPY", HK: "HKD", SS: "CNY", SZ: "CNY", TW: "TWD", TWO: "TWD", SI: "SGD", AX: "AUD",
+  L: "GBP", DE: "EUR", F: "EUR", PA: "EUR", AS: "EUR", MI: "EUR", MC: "EUR", BR: "EUR", HE: "EUR", VI: "EUR", LS: "EUR", IR: "EUR",
+  SW: "CHF", ST: "SEK", CO: "DKK", OL: "NOK", TO: "CAD", V: "CAD", NE: "CAD", NS: "INR", BO: "INR", SA: "BRL", MX: "MXN",
+  JK: "IDR", BK: "THB", VN: "VND", JO: "ZAR", TA: "ILS", WA: "PLN"
+};
+
+function inferCurrency(symbol: string): string | null {
+  if (inferMarket(symbol) === "us") return "USD";
+  return currencyBySuffix[symbol.split(".").at(-1)?.toUpperCase() ?? ""] ?? null;
 }
 
 function normalizeStooqSymbol(ticker: string, market: AssetWithAccount["market"]): string {
@@ -319,7 +318,7 @@ function inferMarket(symbol: string): AssetMarket {
     return "domestic";
   }
 
-  if (/^[a-z.]+$/i.test(symbol) && !symbol.includes(".")) {
+  if (/^[a-z]+(-[a-z]+)?$/i.test(symbol)) {
     return "us";
   }
 

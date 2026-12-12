@@ -132,4 +132,12 @@ describe("realized currency breakdown", () => {
     expect(breakdown.totalGainKrw).toBe(100);
     expect(breakdown.krwGainKrw).toBe(100);
   });
+
+  it("counts dollars spent on a buy as exchange gain only", () => {
+    const breakdown = buildRealizedCurrencyBreakdown([
+      realized({ id: "buy", transactionDate: "2026-02-01", transactionType: "buy", currency: "USD", fxRateToKrw: 1_400, quantity: 10, price: 100, amount: 1_000, realizedGainKrw: 100_000 })
+    ]);
+
+    expect(breakdown).toMatchObject({ usdGainKrw: 100_000, usdExchangeGainKrw: 100_000, usdPriceGainKrw: 0, usdGainNative: 0, usdCostNative: 0 });
+  });
 });

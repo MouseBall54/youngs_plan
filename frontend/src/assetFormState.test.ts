@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assetSaleRestrictionFormState,
+  estimateFifoSale,
   hasSaleRestrictionFormChanged,
   liquidFromForSaleRestrictionForm,
   liquidFromForSaleRestrictionLot,
@@ -159,5 +160,21 @@ describe("stored fx rates", () => {
     expect(lots.map((lot) => purchaseFxRateForLot(lot, { currency: "USD", purchaseFxRateToKrw: "1323.7" }))).toEqual([1290.12, 1350.5, 1443.3]);
     expect(purchaseFxRateForLot({ currency: "KRW", purchaseFxRateToKrw: 1 }, { currency: "USD", purchaseFxRateToKrw: "1323.7" })).toBe(1323.7);
     expect(purchaseFxRateForLot(lots[0], { currency: "KRW", purchaseFxRateToKrw: "1" })).toBe(1);
+  });
+});
+
+describe("sale preview", () => {
+  const lot = (valuationDate: string, quantity: number, averageCost: number) => ({
+    valuationDate, createdAt: valuationDate, quantity, averageCost, purchaseFxRateToKrw: 1
+  });
+  const lots = [lot("2026-03-01", 10, 300), lot("2026-01-01", 10, 100)];
+
+  it("uses the oldest lots first instead of the average cost", () => {
+    expect(estimateFifoSale(lots, { date: "2026-04-01", quantity: 10, price: 200, fxRateToKrw: 1 })).toEqual({ gainKrw: 1000, rate: 100 });
+    expect(estimateFifoSale(lots, { date: "2026-04-01", quantity: 15, price: 200, fxRateToKrw: 1 })?.gainKrw).toBe(500);
+  });
+
+  it("ignores lots bought after the sale date", () => {
+    expect(estimateFifoSale(lots, { date: "2026-02-01", quantity: 15, price: 200, fxRateToKrw: 1 })).toBeNull();
   });
 });

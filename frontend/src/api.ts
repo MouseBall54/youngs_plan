@@ -20,6 +20,8 @@ const apiBase =
     ? configuredApiBase
     : `${window.location.protocol}//${window.location.hostname}:4000`;
 
+export class CashShortageError extends Error {}
+
 export async function fetchAccounts(): Promise<Account[]> {
   return request("/api/accounts");
 }
@@ -122,8 +124,8 @@ export async function updateTransaction(id: string, input: Record<string, unknow
   });
 }
 
-export async function deleteTransaction(id: string): Promise<void> {
-  await request(`/api/transactions/${encodeURIComponent(id)}`, {
+export async function deleteTransaction(id: string, externalDeposit = false): Promise<void> {
+  await request(`/api/transactions/${encodeURIComponent(id)}${externalDeposit ? "?externalDeposit=true" : ""}`, {
     method: "DELETE"
   });
 }
@@ -187,6 +189,7 @@ async function request(path: string, options: RequestInit = {}) {
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    if (body.code === "cash_shortage") throw new CashShortageError(body.message);
     throw new Error(body.message ?? "Request failed");
   }
 

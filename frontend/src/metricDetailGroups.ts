@@ -32,6 +32,7 @@ export type DividendTransactionInput = {
 
 export type RealizedGainTransactionInput = {
   id: string;
+  transactionType?: string;
   accountName: string;
   transactionDate: string;
   quantity: number | null;
@@ -76,6 +77,8 @@ export type GroupedDividendIncomeRow = {
 
 export type RealizedGainDetailRow = {
   id: string;
+  /** Exchange gain on foreign cash spent in a buy, not a sale. */
+  isCashExchange: boolean;
   label: string;
   accountName: string;
   ticker: string | null;
@@ -137,13 +140,16 @@ export function realizedGainDetailRows(transactions: RealizedGainTransactionInpu
     .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || Math.abs(b.realizedGainKrw) - Math.abs(a.realizedGainKrw))
     .map((transaction) => {
       const currency = transaction.currency.toUpperCase();
-      const quantity = transaction.quantity !== null && transaction.quantity > 0 ? transaction.quantity : null;
+      const isCashExchange = transaction.transactionType === "buy";
+      const quantity = !isCashExchange && transaction.quantity !== null && transaction.quantity > 0 ? transaction.quantity : null;
       const sellTotalNative = nativeTransactionAmount(transaction);
       const sellTotalKrw = roundKrw(sellTotalNative * transaction.fxRateToKrw);
       const gainKrw = roundKrw(transaction.realizedGainKrw);
       const lotTotals = realizedGainLotTotals(transaction);
       const buyTotalKrw = lotTotals.hasCost ? roundKrw(lotTotals.buyTotalKrw) : roundKrw(sellTotalKrw - gainKrw);
-      const buyTotalNative = lotTotals.hasCost
+      const buyTotalNative = isCashExchange
+        ? sellTotalNative
+        : lotTotals.hasCost
         ? lotTotals.buyTotalNative
         : currency === "KRW"
           ? buyTotalKrw
@@ -151,10 +157,12 @@ export function realizedGainDetailRows(transactions: RealizedGainTransactionInpu
       const gainNative = sellTotalNative - buyTotalNative;
       const isForeignCurrency = currency !== "KRW";
       const priceGainKrw = isForeignCurrency ? roundKrw(gainNative * transaction.fxRateToKrw) : gainKrw;
-      const exchangeGainKrw = isForeignCurrency && lotTotals.hasCost ? roundKrw(gainKrw - priceGainKrw) : 0;
+      const exchangeBreakdownAvailable = isForeignCurrency && (lotTotals.hasCost || isCashExchange);
+      const exchangeGainKrw = exchangeBreakdownAvailable ? roundKrw(gainKrw - priceGainKrw) : 0;
 
       return {
         id: transaction.id,
+        isCashExchange,
         label: transaction.assetName ?? "자산",
         accountName: transaction.accountName,
         ticker: transaction.ticker,
@@ -177,7 +185,7 @@ export function realizedGainDetailRows(transactions: RealizedGainTransactionInpu
         sellFxRateToKrw: transaction.fxRateToKrw,
         gainRate: buyTotalKrw > 0 ? roundRate((gainKrw / buyTotalKrw) * 100) : null,
         nativeGainRate: buyTotalNative > 0 ? roundRate((gainNative / buyTotalNative) * 100) : null,
-        exchangeBreakdownAvailable: isForeignCurrency && lotTotals.hasCost
+        exchangeBreakdownAvailable
       };
     });
 }

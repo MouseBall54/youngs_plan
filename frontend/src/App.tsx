@@ -29,6 +29,7 @@ import {
   X
 } from "lucide-react";
 import {
+  CashShortageError,
   createAccount,
   createAsset,
   createSimulationIncome,
@@ -51,6 +52,7 @@ import {
 } from "./api";
 import {
   assetSaleRestrictionFormState,
+  estimateFifoSale,
   hasSaleRestrictionFormChanged,
   liquidFromForSaleRestrictionForm,
   liquidFromForSaleRestrictionLot,
@@ -62,7 +64,15 @@ import type { OriginalFx } from "./assetFormState";
 import { timelineChartYAxisTicks } from "./chartScale";
 import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
 import { groupedDividendIncomeRows, groupedUnrealizedGainRows, realizedGainDetailRows } from "./metricDetailGroups";
-import { groupSimulationPointsByMonth, simulationAssetAvailability, simulationAssetState } from "./simulation";
+import type { RealizedGainDetailRow } from "./metricDetailGroups";
+import {
+  addMonths,
+  groupSimulationPointsByMonth,
+  monthlyDates,
+  simulationAssetAvailability,
+  simulationAssetState,
+  simulationMaturity
+} from "./simulation";
 import type {
   Account,
   AssetPosition,
@@ -204,6 +214,7 @@ type SimulationAssetRow = {
   name: string;
   accountName: string;
   valueKrw: number;
+  maturity: { date: string; valueKrw: number } | null;
   availableFrom: string | null;
   blockReason: "asset" | "account" | "unavailable";
   restrictionText: string;
@@ -350,6 +361,7 @@ type AssetForm = {
   autoConvertOnMaturity: boolean;
   maturedAt: string | null;
   notes: string;
+  creditCash: boolean;
   assetId: string;
   positionKey: string;
 };
@@ -376,6 +388,7 @@ const emptyAssetForm: AssetForm = {
   autoConvertOnMaturity: true,
   maturedAt: null,
   notes: "",
+  creditCash: true,
   assetId: "",
   positionKey: ""
 };
@@ -431,7 +444,8 @@ export function App() {
   const [tab, setTab] = useState<Tab>("overview");
   const [accounts, setAccounts] = useState<Account[]>(() => initialDashboard?.accounts ?? []);
   const [summary, setSummary] = useState<Summary | null>(() => initialDashboard?.summary ?? null);
-  const [positions, setPositions] = useState<AssetPosition[]>(() => initialDashboard?.positions ?? []);
+  const [positions, setPositions] = useState<AssetPosition[]>(() => initialDashboard?.currentPositions ?? []);
+  const [currentAssets, setCurrentAssets] = useState<AssetValuation[]>(() => initialDashboard?.currentAssets ?? []);
   const [history, setHistory] = useState<HistoryPoint[]>(() =>
     initialDashboard ? historyPointsForRange(initialDashboard.history, initialDashboard.date, "1m") : []
   );
@@ -544,6 +558,7 @@ export function App() {
     const isShowingDifferentDateBeforeLoad = displayedDateBeforeLoad !== null && displayedDateBeforeLoad !== requestedDate;
     let retainedDataAvailable = summary !== null;
     let requestedDataApplied = false;
+    let savedDataIsCurrent = false;
     let latestRequested = false;
 
     try {
@@ -581,7 +596,8 @@ export function App() {
 
         const snapshot = await fetchDashboardSnapshot(requestedDate).catch(() => null);
         if (snapshot) {
-          requestedDataApplied = applyDashboardData(snapshot, preferredAccountId, requestedDate, requestId) || requestedDataApplied;
+          savedDataIsCurrent = applyDashboardData(snapshot, preferredAccountId, requestedDate, requestId);
+          requestedDataApplied = savedDataIsCurrent || requestedDataApplied;
           retainedDataAvailable = requestedDataApplied || retainedDataAvailable;
           if (requestedDataApplied) {
             setStatus("");
@@ -594,7 +610,7 @@ export function App() {
         return;
       }
 
-      if (!refreshLatest && requestedDataApplied) {
+      if (!refreshLatest && savedDataIsCurrent) {
         return;
       }
 
@@ -643,7 +659,8 @@ export function App() {
     historyCacheRef.current.set(historyCacheKey(data.date, "all"), data.history);
     setAccounts(data.accounts);
     setSummary(data.summary);
-    setPositions(data.positions);
+    setPositions(data.currentPositions);
+    setCurrentAssets(data.currentAssets);
     const activeRange = activeHistoryKeyRef.current.slice(data.date.length + 1);
     setHistory(historyForRange(data.date, activeRange, data.history));
     setComparisonHistory(data.history);
@@ -800,16 +817,16 @@ export function App() {
     (summary?.assets ?? []).forEach((asset) => values.set(asset.accountId, (values.get(asset.accountId) ?? 0) + asset.valueKrw));
     return values;
   }, [summary]);
-  const accountCashById = useMemo(() => buildAccountCashSummaries(summary?.assets ?? []), [summary]);
-  const latestUsdFxRate = useMemo(() => latestUsdFxRateFromAssets(summary?.assets ?? []), [summary]);
+  const accountCashById = useMemo(() => buildAccountCashSummaries(currentAssets), [currentAssets]);
+  const latestUsdFxRate = useMemo(() => latestUsdFxRateFromAssets(currentAssets), [currentAssets]);
   const problemAssets = useMemo(() => displayedAssets.filter((asset) => asset.lastPriceError), [displayedAssets]);
   const liquidityRatio = summary?.liquidRatio ?? 0;
   const lockedRatio = Math.max(0, 100 - liquidityRatio);
   const restrictedAccountCount = accounts.filter((account) => account.liquidityRestricted).length;
   const linkedAccountCount = accounts.filter((account) => (accountAssetCounts.get(account.id) ?? 0) > 0).length;
   const simulationResult = useMemo(
-    () => buildSimulation(summary?.assets ?? [], simulationIncomes, accounts, today, simulationEndDate),
-    [summary, simulationIncomes, accounts, simulationEndDate]
+    () => buildSimulation(currentAssets, simulationIncomes, accounts, today, simulationEndDate),
+    [currentAssets, simulationIncomes, accounts, simulationEndDate]
   );
   const overviewCurrencyBreakdown = useMemo(
     () => (summary ? buildOverviewCurrencyBreakdown(summary.assets, summary.totalValueKrw, summary.totalCostKrw) : null),
@@ -993,20 +1010,21 @@ export function App() {
             : dividendTransactionPayload(numericForm);
 
       if (editingTransactionId) {
-        await updateTransaction(editingTransactionId, transactionPayload);
+        const saved = await withCashConfirmation((externalDeposit) =>
+          updateTransaction(editingTransactionId, { ...transactionPayload, externalDeposit })
+        );
+        if (!saved) return;
       } else if (editingAssetId && transactionMode === "buy") {
         if (editingAssetLotIds.length > 1) {
           await updateAggregateAssetLinkage(numericForm);
         } else {
           const payload = assetPayload(numericForm);
-          await updateAsset(editingAssetId, payload);
+          const saved = await withCashConfirmation((externalDeposit) => updateAsset(editingAssetId, { ...payload, externalDeposit }));
+          if (!saved) return;
         }
-      } else if (transactionMode === "buy") {
-        await createTransaction(transactionPayload);
-      } else if (transactionMode === "sell") {
-        await createTransaction(transactionPayload);
       } else {
-        await createTransaction(transactionPayload);
+        const saved = await withCashConfirmation((externalDeposit) => createTransaction({ ...transactionPayload, externalDeposit }));
+        if (!saved) return;
       }
       setAssetForm(emptyAssetForm);
       setEditingAssetId(null);
@@ -1182,9 +1200,15 @@ export function App() {
     }
   }
 
-  function startAssetEdit(asset: AssetValuation) {
+  function startAssetEdit(shownAsset: AssetValuation) {
+    const shownLotIds = shownAsset.lotIds ?? [shownAsset.id];
+    const asset = aggregateAssetRows(currentAssets).find((item) => (item.lotIds ?? [item.id]).some((id) => shownLotIds.includes(id)));
+    if (!asset) {
+      setStatus("지금은 보유하지 않은 자산이라 수정할 수 없습니다. 거래내역에서 확인해 주세요.");
+      return;
+    }
     const lotIds = asset.lotIds ?? [asset.id];
-    const lots = (summary?.assets ?? []).filter((item) => lotIds.includes(item.id));
+    const lots = currentAssets.filter((item) => lotIds.includes(item.id));
     originalFxRef.current =
       asset.currency === "USD" ? { date: asset.valuationDate, rate: asset.purchaseFxRateToKrw.toString() } : null;
     setTransactionMode("buy");
@@ -1199,7 +1223,7 @@ export function App() {
   }
 
   async function updateAggregateAssetLinkage(form: AssetForm) {
-    const lots = (summary?.assets ?? []).filter((asset) => editingAssetLotIds.includes(asset.id));
+    const lots = currentAssets.filter((asset) => editingAssetLotIds.includes(asset.id));
     if (lots.length !== editingAssetLotIds.length) {
       throw new Error("합산 자산의 개별 lot 정보를 찾지 못했습니다.");
     }
@@ -1215,7 +1239,7 @@ export function App() {
       return;
     }
     if (transaction.transactionType === "deposit") {
-      setStatus("입금 거래는 파일 거래내역 표시용으로 등록되어 수정할 수 없습니다.");
+      setStatus("입금·출금 기록은 수정할 수 없습니다. 계좌의 현금 잔액을 수정해 주세요.");
       return;
     }
     originalFxRef.current =
@@ -1224,7 +1248,7 @@ export function App() {
     setEditingAssetLotIds([]);
     setEditingTransactionId(transaction.id);
     setTransactionMode(transaction.transactionType);
-    setAssetForm(formFromTransaction(transaction, positions, accounts, summary?.assets ?? []));
+    setAssetForm(formFromTransaction(transaction, positions, accounts, currentAssets));
     setTickerResults([]);
     setIsTradePanelOpen(true);
     setTab("assets");
@@ -1234,11 +1258,15 @@ export function App() {
   async function removeTransaction(transaction: AssetTransaction) {
     const message = isZeroQuantityTrade(transaction)
       ? `${transactionLabels[transaction.transactionType]} 0주 거래를 삭제할까요? 삭제 후 요약과 자산 데이터를 다시 불러옵니다.`
-      : `${transactionLabels[transaction.transactionType]} 거래를 삭제할까요?`;
+      : `${transactionLabel(transaction)} 거래를 삭제할까요?${transaction.affectsCash ? " 계좌 현금도 함께 되돌립니다." : ""}`;
     if (!window.confirm(message)) return;
     try {
       setStatus("");
-      await deleteTransaction(transaction.id);
+      const deleted =
+        transaction.transactionType === "deposit"
+          ? await deleteTransaction(transaction.id).then(() => true)
+          : await withCashConfirmation((externalDeposit) => deleteTransaction(transaction.id, externalDeposit));
+      if (!deleted) return;
       if (editingTransactionId === transaction.id) {
         setEditingTransactionId(null);
         setAssetForm(emptyAssetForm);
@@ -1709,7 +1737,7 @@ export function App() {
                 </div>
                 <AssetFormView
                   accounts={accounts}
-                  assets={summary?.assets ?? []}
+                  assets={currentAssets}
                   positions={positions}
                   mode={transactionMode}
                   form={assetForm}
@@ -3694,10 +3722,17 @@ function AssetFormView({
       .some((value) => value.includes(query));
   });
   const { form: numericForm } = numericAssetForm(mode, form);
-  const estimatedSellGain = mode === "sell" && selectedPosition ? estimateSellGain(selectedPosition, numericForm) : null;
-  const estimatedSellRate =
+  const estimatedSale =
     mode === "sell" && selectedPosition
-      ? estimateSellRate(selectedPosition, numericForm)
+      ? estimateFifoSale(
+          assets.filter((asset) => selectedPosition.lotIds.includes(asset.id)),
+          {
+            date: form.valuationDate,
+            quantity: toNumberOrNull(numericForm.quantity) ?? 0,
+            price: toNumberOrNull(numericForm.currentValue) ?? 0,
+            fxRateToKrw: Number(numericForm.fxRateToKrw || selectedPosition.fxRateToKrw || 1)
+          }
+        )
       : null;
   const estimatedDividend = mode === "dividend" ? toNumberOrNull(numericForm.currentValue) ?? 0 : 0;
   const fxRate = Number(numericForm.fxRateToKrw || selectedPosition?.fxRateToKrw || 1);
@@ -4013,6 +4048,17 @@ function AssetFormView({
 	            onChange={(event) => onChange({ ...form, valuationDate: event.target.value })}
 	          />
         </label>
+        {mode === "dividend" && (
+          <label className="toggleRow">
+            <input
+              type="checkbox"
+              name="creditCash"
+              checked={form.creditCash}
+              onChange={(event) => onChange({ ...form, creditCash: event.target.checked })}
+            />
+            <span>계좌 현금에 더하기</span>
+          </label>
+        )}
         {mode === "buy" && (
           <>
             <label className="toggleRow">
@@ -4105,8 +4151,8 @@ function AssetFormView({
         mode={mode}
         form={numericForm}
         selectedPosition={selectedPosition}
-        estimatedSellGain={estimatedSellGain}
-        estimatedSellRate={estimatedSellRate}
+        estimatedSellGain={estimatedSale?.gainKrw ?? null}
+        estimatedSellRate={estimatedSale?.rate ?? null}
         estimatedDividendKrw={estimatedDividend * fxRate}
       />
       <button type="submit" disabled={!accounts.length || isSaving || isLoadingFx}>
@@ -4238,7 +4284,7 @@ function TransactionList({
     { key: "buy", label: "매수", count: counts.buy ?? 0 },
     { key: "sell", label: "매도", count: counts.sell ?? 0 },
     { key: "dividend", label: "배당", count: counts.dividend ?? 0 },
-    { key: "deposit", label: "입금", count: counts.deposit ?? 0 }
+    { key: "deposit", label: "입출금", count: counts.deposit ?? 0 }
   ];
   const filterOptions = allFilterOptions.filter(
     (option) => option.key !== "deposit" || option.count > 0 || transactionFilter === "deposit"
@@ -4283,24 +4329,27 @@ function TransactionList({
         {visibleTransactions.map((transaction) => {
           const income = transaction.transactionType === "dividend" ? transaction.dividendIncomeKrw : transaction.realizedGainKrw;
           const displayAmount =
-            transaction.transactionType === "buy" || transaction.transactionType === "deposit"
+            transaction.transactionType === "buy"
               ? formatKrw((transaction.amount ?? 0) * transaction.fxRateToKrw)
-              : formatSignedKrw(income);
+              : transaction.transactionType === "deposit"
+                ? formatSignedKrw((transaction.amount ?? 0) * transaction.fxRateToKrw)
+                : formatSignedKrw(income);
           const assetName = transaction.assetName ?? (transaction.transactionType === "deposit" ? "현금" : "자산");
           const isZeroTrade = isZeroQuantityTrade(transaction);
           return (
             <article className={isZeroTrade ? "transactionItem warning" : "transactionItem"} key={transaction.id}>
               <div>
                 <strong>
-                  {transactionLabels[transaction.transactionType]} · {assetName}
+                  {transactionLabel(transaction)} · {assetName}
                   {isZeroTrade && <em className="transactionWarningBadge">0주 거래 · 삭제 필요</em>}
                 </strong>
                 <span>
                   {transaction.transactionDate} · {transaction.accountName}
                   {transaction.quantity !== null ? ` · ${transaction.quantity.toLocaleString("ko-KR")}주` : ""}
+                  {transaction.transactionType === "buy" && income !== 0 ? ` · 환차익 ${formatSignedKrw(income)}` : ""}
                 </span>
               </div>
-              <b className={gainClass(income)}>{displayAmount}</b>
+              <b className={gainClass(transaction.transactionType === "buy" ? 0 : income)}>{displayAmount}</b>
               <div className="rowActions">
                 {transaction.transactionType !== "maturity" && transaction.transactionType !== "deposit" && (
                   <button type="button" onClick={() => onEdit(transaction)} aria-label="거래 수정">
@@ -5142,6 +5191,8 @@ function buildTransactionFlow(transactions: AssetTransaction[]): TransactionFlow
       return;
     }
 
+    if (transaction.transactionType === "deposit" && (transaction.amount ?? 0) < 0) return;
+
     if (isZeroQuantityTrade(transaction)) {
       excludedZeroTrades += 1;
       return;
@@ -5153,6 +5204,7 @@ function buildTransactionFlow(transactions: AssetTransaction[]): TransactionFlow
 
     if (transaction.transactionType === "buy") {
       row.buyKrw += amountKrw;
+      row.realizedGainKrw += transaction.realizedGainKrw;
       row.buyCount += 1;
     } else if (transaction.transactionType === "sell") {
       row.sellKrw += amountKrw;
@@ -5238,6 +5290,22 @@ function emptyCashFlowMonthReport(): CashFlowMonthReport {
     dividend: [],
     deposit: []
   };
+}
+
+function transactionLabel(transaction: AssetTransaction) {
+  return transaction.transactionType === "deposit" && (transaction.amount ?? 0) < 0 ? "출금" : transactionLabels[transaction.transactionType];
+}
+
+/** Runs a save; when account cash is short, asks before recording the difference as an outside deposit. False: cancelled. */
+async function withCashConfirmation(save: (externalDeposit: boolean) => Promise<unknown>) {
+  try {
+    await save(false);
+  } catch (error) {
+    if (!(error instanceof CashShortageError)) throw error;
+    if (!window.confirm(`${error.message}\n부족한 금액을 외부 입금으로 기록하고 저장할까요?`)) return false;
+    await save(true);
+  }
+  return true;
 }
 
 function addCashFlowReportItem(row: CashFlowMonthRow, transaction: AssetTransaction, amountKrw: number) {
@@ -5777,7 +5845,7 @@ function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransact
     format: "signed",
     rows: realizedGainMetricDetailRows(realizedTransactions),
     emptyText: "차익실현 거래가 없습니다.",
-    note: "매도 총액에서 기존 원가를 차감한 실현손익입니다.",
+    note: "매도 총액에서 기존 원가를 차감한 실현손익과, 매수에 쓴 외화 현금의 환차익입니다.",
     summaryItems: realizedMetricSummaryItems(realizedCurrencyBreakdown),
     groupRowsByTone: true
   });
@@ -5994,8 +6062,34 @@ function groupedUnrealizedGainDetailRows(assets: AssetValuation[]): MetricDetail
   });
 }
 
+/** Dollars spent on a buy realize only the exchange gain, so there is no sale price or share count to show. */
+function cashExchangeDetailRow(row: RealizedGainDetailRow): MetricDetailRow {
+  const details: MetricDetailRowDetail[] = [
+    { label: "사용일", value: formatDisplayDate(row.transactionDate) },
+    { label: "사용한 현금", value: formatNativeAmount(row.sellTotalNative, row.currency) },
+    { label: "현금 원가 환율", value: formatNullableFxRate(row.averageBuyFxRateToKrw) },
+    { label: "매수 환율", value: formatFxRate(row.sellFxRateToKrw) },
+    { label: "환차익/환차손", value: formatSignedKrw(row.gainKrw), tone: metricTone(row.gainKrw), toneValue: row.gainKrw }
+  ];
+  const display = { amountText: formatSignedKrw(row.gainKrw), rateText: formatPercent(row.gainRate), toneValue: row.gainKrw, details };
+
+  return {
+    id: `realized-${row.id}`,
+    label: `${row.label} 매수에 쓴 현금`,
+    meta: `${formatDisplayDate(row.transactionDate)} · ${row.accountName} · 환차익`,
+    currency: row.currency,
+    amountKrw: roundMetricAmount(row.gainKrw),
+    rateText: display.rateText,
+    tone: metricTone(row.gainKrw),
+    details,
+    displayByCurrency: { krw: display, native: display }
+  };
+}
+
 function realizedGainMetricDetailRows(transactions: AssetTransaction[]): MetricDetailRow[] {
   return realizedGainDetailRows(transactions).map((row) => {
+    if (row.isCashExchange) return cashExchangeDetailRow(row);
+
     const quantityText = row.quantity !== null ? `${formatQuantity(row.quantity)}주` : "-";
     const tickerText = row.ticker ? ` · ${row.ticker}` : "";
     const isUsd = row.currency === "USD";
@@ -6642,6 +6736,7 @@ function buildSimulation(
     .filter((asset) => asset.valueKrw > 0)
     .map((asset) => {
       const availability = simulationAssetAvailability(asset);
+      const maturity = simulationMaturity(asset);
       const state = simulationAssetState(availability.availableFrom, startDate, safeEndDate);
 
       return {
@@ -6651,6 +6746,7 @@ function buildSimulation(
         name: asset.name,
         accountName: asset.accountName,
         valueKrw: Math.round(asset.valueKrw),
+        maturity,
         availableFrom: availability.availableFrom,
         blockReason: availability.blockReason,
         restrictionText: availability.restrictionText,
@@ -6661,17 +6757,20 @@ function buildSimulation(
   const startingAssetsKrw = assetRows.reduce((sum, asset) => sum + asset.valueKrw, 0);
   const dates = simulationDates(startDate, safeEndDate, assetRows, incomeEvents);
   const rawPoints = dates.map((date) => {
+    const datedAssetRows = assetRows.map((asset) =>
+      asset.maturity && asset.maturity.date <= date ? { ...asset, valueKrw: asset.maturity.valueKrw } : asset
+    );
     const incomeToDate = incomeEvents.filter((event) => event.date <= date);
-    const lockedAssets = assetRows.filter((asset) => asset.availableFrom === null || asset.availableFrom > date);
+    const lockedAssets = datedAssetRows.filter((asset) => asset.availableFrom === null || asset.availableFrom > date);
     const lockedIncomes = incomeToDate.filter((event) => event.availableFrom === null || event.availableFrom > date);
     const cumulativeIncomeKrw = incomeToDate.reduce((sum, event) => sum + event.amountKrw, 0);
-    const liquidAssetKrw = assetRows
+    const liquidAssetKrw = datedAssetRows
       .filter((asset) => asset.availableFrom !== null && asset.availableFrom <= date)
       .reduce((sum, asset) => sum + asset.valueKrw, 0);
     const liquidIncomeKrw = incomeToDate
       .filter((event) => event.availableFrom !== null && event.availableFrom <= date)
       .reduce((sum, event) => sum + event.amountKrw, 0);
-    const totalValueKrw = startingAssetsKrw + cumulativeIncomeKrw;
+    const totalValueKrw = datedAssetRows.reduce((sum, asset) => sum + asset.valueKrw, 0) + cumulativeIncomeKrw;
     const liquidValueKrw = liquidAssetKrw + liquidIncomeKrw;
     const accountLockedValueKrw =
       lockedAssets
@@ -6688,7 +6787,7 @@ function buildSimulation(
         .filter((event) => event.blockReason !== "account")
         .reduce((sum, event) => sum + event.amountKrw, 0);
     const newIncomes = incomeEvents.filter((event) => event.date === date);
-    const releasedAssets = assetRows.filter((asset) => asset.availableFrom === date && date > startDate);
+    const releasedAssets = datedAssetRows.filter((asset) => asset.availableFrom === date && date > startDate);
     const releasedIncomes = incomeEvents.filter((event) => event.availableFrom === date && event.date < date);
     const accountLockedItems = aggregateSimulationLockedItems([
       ...lockedAssets
@@ -6943,9 +7042,7 @@ function expandSimulationIncomeEvents(
 
     const events: SimulationIncomeEvent[] = [];
     const recurringEndDate = income.endDate && !income.repeatsIndefinitely ? minDate(income.endDate, endDate) : endDate;
-    let cursor = income.startDate;
-
-    while (cursor <= recurringEndDate) {
+    for (const cursor of monthlyDates(income.startDate, recurringEndDate)) {
       if (cursor >= startDate) {
         events.push({
           id: `${income.id}:${cursor}`,
@@ -6957,7 +7054,6 @@ function expandSimulationIncomeEvents(
           blockReason: simulationIncomeBlockReason(income, accountById, cursor)
         });
       }
-      cursor = addMonths(cursor, 1);
     }
 
     return events;
@@ -6970,15 +7066,10 @@ function simulationDates(
   assetRows: SimulationResult["assetRows"],
   incomeEvents: Array<{ date: string; availableFrom: string | null }>
 ) {
-  const dates = new Set<string>([startDate, endDate]);
-  let cursor = startDate;
-
-  while (cursor < endDate) {
-    cursor = addMonths(cursor, 1);
-    dates.add(cursor > endDate ? endDate : cursor);
-  }
+  const dates = new Set<string>([endDate, ...monthlyDates(startDate, endDate)]);
 
   assetRows.forEach((asset) => {
+    if (asset.maturity && asset.maturity.date >= startDate && asset.maturity.date <= endDate) dates.add(asset.maturity.date);
     if (asset.availableFrom && asset.availableFrom >= startDate && asset.availableFrom <= endDate) dates.add(asset.availableFrom);
   });
   incomeEvents.forEach((event) => {
@@ -7086,6 +7177,8 @@ function isDashboardData(value: unknown): value is DashboardData {
     Array.isArray(data.accounts) &&
     isDashboardSummary(data.summary) &&
     Array.isArray(data.positions) &&
+    Array.isArray(data.currentAssets) &&
+    Array.isArray(data.currentPositions) &&
     Array.isArray(data.history) &&
     Array.isArray(data.transactions) &&
     typeof data.syncedAt === "string" &&
@@ -7591,6 +7684,7 @@ function dividendTransactionPayload(form: AssetForm) {
     currency: form.currency,
     fxRateToKrw: Number(form.fxRateToKrw || 1),
     transactionDate: form.valuationDate,
+    creditCash: form.creditCash,
     notes: form.notes
   };
 }
@@ -7620,6 +7714,7 @@ function formFromAsset(asset: AssetValuation, lots: AssetValuation[] = [asset]):
     autoConvertOnMaturity: asset.autoConvertOnMaturity,
     maturedAt: asset.maturedAt,
     notes: asset.notes ?? "",
+    creditCash: true,
     assetId: asset.id,
     positionKey: assetAggregationKey(asset)
   };
@@ -7678,25 +7773,10 @@ function formFromTransaction(transaction: AssetTransaction, positions: AssetPosi
       transaction.transactionType === "buy" ? transaction.fxRateToKrw.toString() : base.purchaseFxRateToKrw,
     liquidFrom: base.liquidFrom || transaction.transactionDate,
     notes: transaction.notes ?? "",
+    creditCash: transaction.affectsCash,
     assetId: transaction.assetId ?? base.assetId,
     positionKey: transaction.positionKey ?? base.positionKey
   };
-}
-
-function estimateSellGain(asset: AssetPosition | AssetValuation, form: AssetForm) {
-  const quantity = toNumberOrNull(form.quantity) ?? 0;
-  const sellPrice = toNumberOrNull(form.currentValue) ?? 0;
-  const fxRate = Number(form.fxRateToKrw || asset.fxRateToKrw || 1);
-  const cost = quantity * (asset.averageCost ?? 0) * asset.purchaseFxRateToKrw;
-  const proceeds = quantity * sellPrice * fxRate;
-  return Math.round(proceeds - cost);
-}
-
-function estimateSellRate(asset: AssetPosition, form: AssetForm) {
-  const quantity = toNumberOrNull(form.quantity) ?? 0;
-  const cost = quantity * (asset.averageCost ?? 0) * asset.purchaseFxRateToKrw;
-  if (cost <= 0) return null;
-  return Math.round((estimateSellGain(asset, form) / cost) * 1000) / 10;
 }
 
 function estimateMaturityGain(form: AssetForm) {
@@ -7862,14 +7942,6 @@ function formatDisplayMonth(value: string) {
 function shiftDate(value: string, days: number) {
   const date = new Date(`${value}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-function addMonths(value: string, months: number) {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1 + months, 1));
-  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
-  date.setUTCDate(Math.min(day, lastDay));
   return date.toISOString().slice(0, 10);
 }
 

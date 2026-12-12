@@ -137,6 +137,7 @@ export type AssetTransaction = {
   assetName: string | null;
   ticker: string | null;
   lots: AssetTransactionLot[];
+  affectsCash: boolean;
 };
 
 export type AssetTransactionLot = {
@@ -232,6 +233,9 @@ export type DashboardData = {
   accounts: Account[];
   summary: Summary;
   positions: AssetPosition[];
+  /** Valued today even when a past date is shown; edits always start from these. */
+  currentAssets: AssetValuation[];
+  currentPositions: AssetPosition[];
   history: HistoryPoint[];
   transactions: AssetTransaction[];
   syncedAt: string;

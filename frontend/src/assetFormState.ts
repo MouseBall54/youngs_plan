@@ -54,6 +54,26 @@ export function normalizeNumberFields<T extends object>(form: T, labels: Partial
   return { form: next, error: invalid.length > 0 ? `숫자로 입력해 주세요: ${invalid.join(", ")}` : "" };
 }
 
+type SaleLot = { valuationDate: string; createdAt: string; quantity: number | null; averageCost: number | null; purchaseFxRateToKrw: number };
+
+/** Same first-in-first-out matching the server applies; null when the lots held on that date cannot cover the sale. */
+export function estimateFifoSale(lots: SaleLot[], sale: { date: string; quantity: number; price: number; fxRateToKrw: number }) {
+  let remaining = sale.quantity;
+  let costKrw = 0;
+
+  for (const lot of lots
+    .filter((item) => item.valuationDate <= sale.date)
+    .sort((a, b) => a.valuationDate.localeCompare(b.valuationDate) || a.createdAt.localeCompare(b.createdAt))) {
+    const quantity = Math.min(lot.quantity ?? 0, remaining);
+    costKrw += quantity * (lot.averageCost ?? 0) * lot.purchaseFxRateToKrw;
+    remaining -= quantity;
+  }
+  if (remaining > 0.000001) return null;
+
+  const gainKrw = Math.round(sale.quantity * sale.price * sale.fxRateToKrw - costKrw);
+  return { gainKrw, rate: costKrw > 0 ? Math.round((gainKrw / costKrw) * 1000) / 10 : null };
+}
+
 export type OriginalFx = { date: string; rate: string };
 
 export function originalFxRate(original: OriginalFx | null, date: string) {

@@ -1,6 +1,7 @@
 import type {
   AssetPriceHistory,
   AssetQuantityHistory,
+  CashValueHistory,
   AssetWithAccount,
   AssetValuation,
   BreakdownItem,
@@ -12,6 +13,9 @@ export type HistoricalValuationData = {
   prices?: AssetPriceHistory[];
   fxRates?: FxRateHistory[];
   quantities?: AssetQuantityHistory[];
+  cashValues?: CashValueHistory[];
+  /** From this date on, assets are valued with their own current price, quantity and cash balance. */
+  currentFrom?: string;
 };
 
 export function estimateAssetValueKrw(
@@ -67,34 +71,28 @@ export function valueAssetsForDate(
   targetDate: string,
   historicalData: HistoricalValuationData = {}
 ): AssetValuation[] {
-  const priceLookup = buildSortedHistoricalLookup(historicalData.prices ?? [], (item) => `${item.market}:${item.ticker.toUpperCase()}`);
-  const fxLookup = buildSortedHistoricalLookup(
-    historicalData.fxRates ?? [],
-    (item) => `${item.baseCurrency.toUpperCase()}:${item.quoteCurrency.toUpperCase()}`
-  );
-  const quantityLookup = buildSortedHistoricalLookup(historicalData.quantities ?? [], (item) => item.assetId);
+  const { prices, fxRates, quantities, cashValues } = historicalLookups(historicalData);
+  const usesCurrentValues = historicalData.currentFrom !== undefined && targetDate >= historicalData.currentFrom;
 
   return assets.map((asset) => {
-    const historicalPrice = asset.ticker
-      ? latestOnOrBefore(priceLookup.get(`${asset.market}:${asset.ticker.toUpperCase()}`) ?? [], targetDate)
-      : undefined;
     const historicalFxRate =
       asset.currency.toUpperCase() === "USD" || asset.market === "us"
-        ? latestOnOrBefore(fxLookup.get("USD:KRW") ?? [], targetDate)?.rate ?? asset.fxRateToKrw
+        ? latestOnOrBefore(fxRates.get("USD:KRW") ?? [], targetDate)?.rate ?? asset.fxRateToKrw
         : asset.fxRateToKrw;
-    const historicalQuantity = latestOnOrBefore(quantityLookup.get(asset.id) ?? [], targetDate)?.quantity;
-    const valuedAsset = historicalPrice
-      ? {
-          ...asset,
-          quantity: historicalQuantity ?? asset.quantity,
-          currentValue: historicalPrice.closePrice,
-          fxRateToKrw: historicalFxRate
-        }
-      : {
-          ...asset,
-          quantity: historicalQuantity ?? asset.quantity,
-          fxRateToKrw: historicalFxRate
-        };
+    const historicalPrice =
+      asset.ticker && !usesCurrentValues
+        ? latestOnOrBefore(prices.get(`${asset.market}:${asset.ticker.toUpperCase()}`) ?? [], targetDate)?.closePrice
+        : undefined;
+    const historicalQuantity = usesCurrentValues
+      ? undefined
+      : latestOnOrBefore(quantities.get(asset.id) ?? [], targetDate)?.quantity;
+    const historicalCash = usesCurrentValues ? undefined : latestOnOrBefore(cashValues.get(asset.id) ?? [], targetDate)?.value;
+    const valuedAsset = {
+      ...asset,
+      quantity: historicalQuantity ?? asset.quantity,
+      currentValue: historicalPrice ?? historicalCash ?? asset.currentValue,
+      fxRateToKrw: historicalFxRate
+    };
     const isHeldByDate = targetDate >= asset.valuationDate;
     const valueKrw = isHeldByDate ? estimateAssetValueKrw(valuedAsset) : 0;
     const costKrw = isHeldByDate ? estimateAssetCostKrw(valuedAsset) : 0;
@@ -114,13 +112,18 @@ export function valueAssetsForDate(
   });
 }
 
+function isHeldOn(asset: AssetValuation, targetDate: string): boolean {
+  if (asset.valuationDate > targetDate) return false;
+  return asset.quantity !== null ? asset.quantity > 0 : (asset.currentValue ?? 0) > 0;
+}
+
 export function summarizeByDate(
   assets: AssetWithAccount[],
   targetDate: string,
   income: { realizedGainKrw?: number; dividendIncomeKrw?: number } = {},
   historicalData: HistoricalValuationData = {}
 ) {
-  const valued = valueAssetsForDate(assets, targetDate, historicalData);
+  const valued = valueAssetsForDate(assets, targetDate, historicalData).filter((asset) => isHeldOn(asset, targetDate));
   const liquidAssets = valued.filter((asset) => asset.isLiquidByDate);
   const totalValueKrw = roundKrw(valued.reduce((sum, asset) => sum + asset.valueKrw, 0));
   const totalCostKrw = roundKrw(valued.reduce((sum, asset) => sum + asset.costKrw, 0));
@@ -190,29 +193,6 @@ export function buildProjectionHistory(
   });
 }
 
-export function mergeHistoryPoints(projection: HistoryPoint[], stored: HistoryPoint[]): HistoryPoint[] {
-  const storedByDate = new Map(stored.map((point) => [point.date, point]));
-
-  return projection.map((point) => {
-    const storedPoint = storedByDate.get(point.date);
-    if (!storedPoint) return point;
-
-    const unrealizedGainKrw = storedPoint.totalValueKrw - storedPoint.totalCostKrw;
-    const totalIncomeKrw = roundKrw(unrealizedGainKrw + point.realizedGainKrw + point.dividendIncomeKrw);
-
-    return {
-      ...point,
-      totalValueKrw: storedPoint.totalValueKrw,
-      liquidValueKrw: storedPoint.liquidValueKrw,
-      lockedValueKrw: storedPoint.lockedValueKrw,
-      totalCostKrw: storedPoint.totalCostKrw,
-      gainKrw: totalIncomeKrw,
-      gainRate: storedPoint.gainRate,
-      totalIncomeKrw
-    };
-  });
-}
-
 function estimateBaseValue(asset: Pick<AssetWithAccount, "type" | "currentValue" | "quantity" | "averageCost">): number {
   if (asset.currentValue !== null && asset.quantity !== null) {
     return asset.currentValue * asset.quantity;
@@ -270,28 +250,54 @@ function groupSum<T>(items: T[], keyFn: (item: T) => string): Record<string, num
   }, {});
 }
 
-function buildSortedHistoricalLookup<T extends { priceDate?: string; rateDate?: string; date?: string }>(
-  rows: T[],
-  keyFn: (item: T) => string
-): Map<string, T[]> {
+type DatedRow = { priceDate?: string; rateDate?: string; date?: string };
+
+// Projections value the same history for every day of a chart, so index it once per data set.
+const lookupCache = new WeakMap<HistoricalValuationData, ReturnType<typeof buildLookups>>();
+
+function historicalLookups(data: HistoricalValuationData) {
+  const cached = lookupCache.get(data);
+  if (cached) return cached;
+  const lookups = buildLookups(data);
+  lookupCache.set(data, lookups);
+  return lookups;
+}
+
+function buildLookups(data: HistoricalValuationData) {
+  return {
+    prices: groupByKeySorted(data.prices ?? [], (item) => `${item.market}:${item.ticker.toUpperCase()}`),
+    fxRates: groupByKeySorted(
+      data.fxRates ?? [],
+      (item) => `${item.baseCurrency.toUpperCase()}:${item.quoteCurrency.toUpperCase()}`
+    ),
+    quantities: groupByKeySorted(data.quantities ?? [], (item) => item.assetId),
+    cashValues: groupByKeySorted(data.cashValues ?? [], (item) => item.assetId)
+  };
+}
+
+function groupByKeySorted<T extends DatedRow>(rows: T[], keyFn: (item: T) => string): Map<string, T[]> {
   const byKey = new Map<string, T[]>();
   for (const row of rows) {
     const key = keyFn(row);
-    byKey.set(key, [...(byKey.get(key) ?? []), row]);
+    const group = byKey.get(key);
+    if (group) group.push(row);
+    else byKey.set(key, [row]);
   }
-
-  for (const [key, values] of byKey) {
-    byKey.set(key, [...values].sort((a, b) => rowDate(a).localeCompare(rowDate(b))));
+  for (const group of byKey.values()) {
+    group.sort((a, b) => rowDate(a).localeCompare(rowDate(b)));
   }
-
   return byKey;
 }
 
-function latestOnOrBefore<T extends { priceDate?: string; rateDate?: string; date?: string }>(rows: T[], targetDate: string): T | undefined {
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    if (rowDate(rows[index]) <= targetDate) return rows[index];
+function latestOnOrBefore<T extends DatedRow>(rows: T[], targetDate: string): T | undefined {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (rowDate(rows[middle]) <= targetDate) low = middle + 1;
+    else high = middle;
   }
-  return undefined;
+  return rows[low - 1];
 }
 
 function rowDate(row: { priceDate?: string; rateDate?: string; date?: string }) {

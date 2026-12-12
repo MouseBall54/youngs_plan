@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   groupSimulationPointsByMonth,
+  monthlyDates,
+  simulationMaturity,
   isSimulationAssetAvailableOnDate,
   simulationAssetAvailability,
   simulationAssetState
@@ -162,5 +164,22 @@ describe("monthly simulation point grouping", () => {
     ]);
 
     expect(groups.map((group) => group.periodEndDate)).toEqual(["2026-06-30", "2026-07-31", "2026-08-15"]);
+  });
+});
+
+describe("simulation dates and maturity", () => {
+  it("returns to the 31st after a short month", () => {
+    expect(monthlyDates("2026-01-31", "2026-05-30")).toEqual(["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"]);
+  });
+
+  it("frees a bond at maturity and pays the maturity amount", () => {
+    const bond = {
+      ...baseAsset, type: "bond" as AssetType, liquidFrom: "2027-12-31", maturityDate: "2027-06-01", autoConvertOnMaturity: true,
+      maturityAmount: 1_000, maturityCurrency: "USD", maturityFxRateToKrw: 1_200, currency: "USD", fxRateToKrw: 1_400
+    };
+    expect(simulationAssetAvailability(bond).availableFrom).toBe("2027-06-01");
+    expect(simulationMaturity(bond)).toEqual({ date: "2027-06-01", valueKrw: 1_400_000 });
+    expect(simulationMaturity({ ...bond, autoConvertOnMaturity: false })).toBeNull();
+    expect(simulationAssetAvailability({ ...bond, autoConvertOnMaturity: false }).availableFrom).toBe("2027-12-31");
   });
 });
