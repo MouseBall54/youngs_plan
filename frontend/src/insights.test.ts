@@ -1,24 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { dashboardIncomePeriodRows, investmentReturnRate, overviewTodos } from "./insights";
+import { assetChange, investmentReturnRate, overviewTodos } from "./insights";
 import type { AssetValuation, HistoryPoint, Summary } from "./types";
 
-const rowsFor = (base: Partial<HistoryPoint>, now: Partial<Summary>) =>
-  dashboardIncomePeriodRows(now as Summary, [{ date: "2026-01-01", ...base } as HistoryPoint], "2026-01-02");
+describe("assetChange", () => {
+  const change = (base: Partial<HistoryPoint>, now: Partial<HistoryPoint>) =>
+    assetChange(
+      { date: "2026-01-08", ...now } as Summary,
+      [{ date: "2026-01-01", ...base } as HistoryPoint, { date: "2026-01-08", ...now } as HistoryPoint],
+      "1w"
+    );
 
-describe("dashboardIncomePeriodRows", () => {
-  it("rates the change against the assets held, not against the earlier profit", () => {
-    const row = rowsFor({ totalValueKrw: 1000, totalIncomeKrw: 50 }, { totalValueKrw: 955, totalIncomeKrw: 5 }).at(-1);
-    expect(row).toMatchObject({ deltaKrw: -45, rate: -4.5 });
+  it("splits the change into money moved, prices and exchange rate", () => {
+    // 1,000 became 3,100: 2,000 was deposited and 100 earned, 30 of it from the rate.
+    const row = change({ totalValueKrw: 1000, totalIncomeKrw: -20, fxGainKrw: 5 }, { totalValueKrw: 3100, totalIncomeKrw: 80, fxGainKrw: 35 })!;
+    expect(row).toMatchObject({ totalKrw: 2100, flowKrw: 2000, priceKrw: 70, fxKrw: 30, profitRate: 5 });
+    expect(row.flowKrw + row.priceKrw! + row.fxKrw!).toBe(row.totalKrw);
   });
 
-  it("counts half of the money added during the period", () => {
-    // 1,000 grew to 3,100: 2,000 was deposited and 100 was earned.
-    const row = rowsFor({ totalValueKrw: 1000, totalIncomeKrw: -20 }, { totalValueKrw: 3100, totalIncomeKrw: 80 }).at(-1);
-    expect(row).toMatchObject({ deltaKrw: 100, rate: 5 });
+  it("rates profit against the assets held, not against the earlier profit", () => {
+    expect(change({ totalValueKrw: 1000, totalIncomeKrw: 50 }, { totalValueKrw: 955, totalIncomeKrw: 5 })).toMatchObject({ profitKrw: -45, profitRate: -4.5 });
   });
 
-  it("has no rate without assets", () => {
-    expect(rowsFor({ totalValueKrw: 0, totalIncomeKrw: 0 }, { totalValueKrw: 0, totalIncomeKrw: 0 }).at(-1)?.rate).toBeNull();
+  it("has no rate without assets and no split on screens saved earlier", () => {
+    expect(change({ totalValueKrw: 0, totalIncomeKrw: 0 }, { totalValueKrw: 0, totalIncomeKrw: 0 })).toMatchObject({ profitRate: null, fxKrw: null, priceKrw: null });
+  });
+
+  it("has nothing to compare before the first record", () => {
+    expect(assetChange({ date: "2026-01-08" } as Summary, [{ date: "2026-01-05" } as HistoryPoint], "1w")).toBeNull();
   });
 });
 
@@ -38,7 +46,9 @@ describe("investmentReturnRate", () => {
 });
 
 describe("overviewTodos", () => {
-  const todos = (...assets: AssetValuation[]) => overviewTodos(assets, "2026-12-13").map((todo) => `${todo.title} | ${todo.detail}`);
+  // Cash spread over accounts keeps single test assets from counting as concentrated.
+  const rest = ["a", "b", "c", "d"].map((accountName) => asset({ name: accountName, type: "cash", accountName, valueKrw: 900 }));
+  const todos = (...assets: AssetValuation[]) => overviewTodos([...assets, ...rest], "2026-12-13").map((todo) => `${todo.title} | ${todo.detail}`);
 
   it("lists failed prices, big losses, then dates by how soon they come", () => {
     expect(
@@ -59,6 +69,11 @@ describe("overviewTodos", () => {
         asset({ name: "Far", effectiveLiquidFrom: "2028-06-01" })
       )
     ).toEqual([]);
+  });
+
+  it("warns when one investment or account dominates, but not about the home itself", () => {
+    expect(todos(asset({ name: "Big", accountName: "a", valueKrw: 3600 }))).toEqual(["한곳에 많이 몰림 | Big, a 계좌"]);
+    expect(todos(asset({ name: "House", type: "real_estate", accountName: "home", valueKrw: 2000 }))).toEqual([]);
   });
 
   it("counts several purchases of one asset once", () => {

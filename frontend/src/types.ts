@@ -124,6 +124,8 @@ export type HistoryPoint = {
   realizedGainKrw: number;
   dividendIncomeKrw: number;
   totalIncomeKrw: number;
+  /** Missing on screens saved before this figure existed. */
+  fxGainKrw?: number;
 };
 
 export type AssetTransaction = {

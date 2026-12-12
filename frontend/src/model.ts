@@ -134,14 +134,6 @@ export type SimulationResult = {
   assetRows: SimulationAssetRow[];
 };
 
-export type DashboardIncomePeriodRow = {
-  label: string;
-  date: string | null;
-  valueKrw: number | null;
-  deltaKrw: number | null;
-  rate: number | null;
-};
-
 export type DashboardLoadOptions = {
   refreshLatest?: boolean;
   allowCachedData?: boolean;

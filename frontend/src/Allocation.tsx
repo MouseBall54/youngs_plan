@@ -517,17 +517,6 @@ export function AccountBreakdownList({
   );
 }
 
-export function LiquiditySplitBar({ liquidRatio }: { liquidRatio: number }) {
-  const safeLiquidRatio = Math.max(0, Math.min(100, liquidRatio));
-
-  return (
-    <div className="liquiditySplitBar" role="presentation">
-      <span style={{ width: `${safeLiquidRatio}%` }} />
-      <i style={{ width: `${100 - safeLiquidRatio}%` }} />
-    </div>
-  );
-}
-
 export function CurrencyComposition({ breakdown }: { breakdown: OverviewCurrencyBreakdown }) {
   const krwValueKrw = breakdown.krw.valueKrw;
   const usdValueKrw = breakdown.usd.valueKrw;

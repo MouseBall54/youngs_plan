@@ -1,4 +1,3 @@
-import { ReactNode } from "react";
 import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
 import {
   groupedDividendIncomeRows,
@@ -28,10 +27,8 @@ import type {
   MetricDetailFormat,
   MetricDetailRow,
   MetricDetailRowDetail,
-  MetricTone,
   OverviewCurrencyBreakdown,
   RealizedCurrencyBreakdown,
-  RealizedGainCurrencyView,
   SimulationAssetRow,
   SimulationIncomeEvent,
   SimulationLockedItem,

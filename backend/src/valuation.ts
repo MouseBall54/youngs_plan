@@ -241,10 +241,18 @@ export function buildProjectionHistory(
 ): HistoryPoint[] {
   let realizedGainKrw = initialIncome.realizedGainKrw ?? 0;
   let dividendIncomeKrw = initialIncome.dividendIncomeKrw ?? 0;
+  let fxGainKrw = 0;
+  let heldUsd: Array<{ value: number; fxRate: number }> = [];
   return eachDate(endDate, days).map((date) => {
     realizedGainKrw += incomesByDate[date]?.realizedGainKrw ?? 0;
     dividendIncomeKrw += incomesByDate[date]?.dividendIncomeKrw ?? 0;
     const summary = summarizeByDate(assets, date, { realizedGainKrw, dividendIncomeKrw }, historicalData);
+    const usdRate = latestOnOrBefore(historicalLookups(historicalData).fxRates.get("USD:KRW") ?? [], date)?.rate;
+    // What the dollars held the day before gained from the rate alone, whatever happened to them today.
+    if (usdRate !== undefined) fxGainKrw += heldUsd.reduce((sum, asset) => sum + asset.value * (usdRate - asset.fxRate), 0);
+    heldUsd = summary.assets
+      .filter((asset) => asset.currency.toUpperCase() === "USD" || asset.market === "us")
+      .map((asset) => ({ value: estimateBaseValue(asset), fxRate: asset.fxRateToKrw }));
     return {
       date,
       totalValueKrw: summary.totalValueKrw,
@@ -255,7 +263,8 @@ export function buildProjectionHistory(
       gainRate: summary.totalGainRate,
       realizedGainKrw: summary.realizedGainKrw,
       dividendIncomeKrw: summary.dividendIncomeKrw,
-      totalIncomeKrw: summary.totalIncomeKrw
+      totalIncomeKrw: summary.totalIncomeKrw,
+      fxGainKrw: roundKrw(fxGainKrw)
     };
   });
 }

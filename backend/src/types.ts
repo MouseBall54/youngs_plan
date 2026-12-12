@@ -147,6 +147,8 @@ export type HistoryPoint = {
   realizedGainKrw: number;
   dividendIncomeKrw: number;
   totalIncomeKrw: number;
+  /** Running total of exchange-rate gains since the first point. Only differences between points mean something. */
+  fxGainKrw: number;
 };
 
 export type Summary = {

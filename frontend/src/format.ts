@@ -164,7 +164,9 @@ export function compactKrw(value: number) {
 
 export function formatAxisKrw(value: number) {
   if (value === 0) return "0";
-  return compactKrw(Math.round(value));
+  if (value < 100_000_000) return compactKrw(Math.round(value));
+  // Neighbouring ticks can differ by less than 0.1억.
+  return `${(value / 100_000_000).toLocaleString("ko-KR", { maximumFractionDigits: 2 })}억`;
 }
 
 export function compactSignedKrw(value: number) {

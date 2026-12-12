@@ -1,5 +1,4 @@
-import type { AssetTransaction, AssetType, AssetValuation, BreakdownItem, HistoryPoint, Summary, TransactionType } from "./types";
-import type { DashboardIncomePeriodRow } from "./model";
+import type { AssetTransaction, AssetType, AssetValuation, HistoryPoint, Summary, TransactionType } from "./types";
 import type {
   CashFlowInsight,
   CashFlowMonthReport,
@@ -10,8 +9,8 @@ import type {
   TransactionFlowSummary
 } from "./InsightsView";
 import { isZeroQuantityTrade } from "./AssetLists";
-import { type AssetDetailItem, assetDetailItems } from "./Allocation";
-import { compactKrw, compactSignedKrw, formatDisplayDate, formatPercent, nativeTransactionAmount, shiftDate } from "./format";
+import { assetDetailItems } from "./Allocation";
+import { compactKrw, compactSignedKrw, formatDisplayDate, nativeTransactionAmount, shiftDate } from "./format";
 import { roundNumber } from "./assetRows";
 
 export function performanceRows(assets: AssetValuation[], direction: "top" | "bottom"): PerformanceRow[] {
@@ -45,10 +44,12 @@ export function investmentReturnRate(assets: AssetValuation[]) {
 
 const todoHorizonDays = 180;
 const bigLossRate = -20;
+const bigAssetShare = 30;
+const bigAccountShare = 45;
 
 export type OverviewTodo = { key: string; title: string; detail: string; isUrgent: boolean };
 
-/** Things to act on: failed prices, big losses, then maturities and unlock dates within half a year. */
+/** Things to act on: failed prices, big losses, one asset dominating, then maturities and unlock dates within half a year. */
 export function overviewTodos(assets: AssetValuation[], targetDate: string): OverviewTodo[] {
   const names = (items: string[]) => {
     const unique = [...new Set(items)];
@@ -68,6 +69,19 @@ export function overviewTodos(assets: AssetValuation[], targetDate: string): Ove
     todos.push({ key: "loss", title: "손실이 큰 종목", detail: names(losses.map((item) => item.name)), isUrgent: true });
   }
 
+  const totalValueKrw = assets.reduce((sum, asset) => sum + asset.valueKrw, 0);
+  const byAccount = new Map<string, number>();
+  assets.forEach((asset) => byAccount.set(asset.accountName, (byAccount.get(asset.accountName) ?? 0) + asset.valueKrw));
+  const bigAsset = assetDetailItems(assets.filter((asset) => investmentTypes.includes(asset.type)), 0, totalValueKrw)[0];
+  const bigAccount = [...byAccount].sort(([, a], [, b]) => b - a)[0];
+  const crowded = [
+    (bigAsset?.totalShare ?? 0) >= bigAssetShare ? bigAsset.name : "",
+    bigAccount && bigAccount[1] >= totalValueKrw * (bigAccountShare / 100) ? `${bigAccount[0]} 계좌` : ""
+  ].filter(Boolean);
+  if (crowded.length > 0) {
+    todos.push({ key: "share", title: "한곳에 많이 몰림", detail: crowded.join(", "), isUrgent: true });
+  }
+
   const horizon = shiftDate(targetDate, todoHorizonDays);
   const events = new Map<string, { date: string; title: string; names: string[] }>();
   for (const asset of assets) {
@@ -84,13 +98,7 @@ export function overviewTodos(assets: AssetValuation[], targetDate: string): Ove
     todos.push({ key, title: `${event.title} D-${days}`, detail: `${names(event.names)} · ${formatDisplayDate(event.date)}`, isUrgent: false });
   }
 
-  return todos.slice(0, 4);
-}
-
-export function previousHistoryPoint(points: HistoryPoint[], targetDate: string) {
-  return [...points]
-    .filter((point) => point.date < targetDate)
-    .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
+  return todos.slice(0, 5);
 }
 
 function historyPointOnOrBefore(points: HistoryPoint[], targetDate: string) {
@@ -99,67 +107,30 @@ function historyPointOnOrBefore(points: HistoryPoint[], targetDate: string) {
     .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
 }
 
-export function dashboardPeriodRows(summary: Summary, points: HistoryPoint[], targetDate: string) {
-  const targets = [
-    { label: "현재", date: targetDate },
-    { label: "1개월 전", date: shiftDate(targetDate, -30) },
-    { label: "3개월 전", date: shiftDate(targetDate, -90) },
-    { label: "1년 전", date: shiftDate(targetDate, -365) },
-    { label: "전체 시작", date: points[0]?.date ?? "" }
-  ];
+export const changePeriodDays = { "1w": 7, "1m": 30, "3m": 90, "1y": 365, all: null };
 
-  return targets.map((target) => {
-    if (target.label === "현재") {
-      return {
-        label: target.label,
-        date: targetDate,
-        valueKrw: summary.totalValueKrw,
-        deltaKrw: 0
-      };
-    }
+export type ChangePeriod = keyof typeof changePeriodDays;
 
-    const point = target.date ? historyPointOnOrBefore(points, target.date) : null;
-    return {
-      label: target.label,
-      date: point?.date ?? null,
-      valueKrw: point?.totalValueKrw ?? null,
-      deltaKrw: point ? summary.totalValueKrw - point.totalValueKrw : null
-    };
-  });
-}
+/** Why total assets moved since a date: money in or out, prices, exchange rate. The three add up to the total. */
+export function assetChange(summary: Summary, points: HistoryPoint[], period: ChangePeriod) {
+  const days = changePeriodDays[period];
+  const base = days === null ? points[0] : historyPointOnOrBefore(points, shiftDate(summary.date, -days));
+  if (!base || base.date > summary.date) return null;
 
-export function dashboardIncomePeriodRows(summary: Summary, points: HistoryPoint[], targetDate: string): DashboardIncomePeriodRow[] {
-  const targets = [
-    { label: "1년", date: shiftDate(targetDate, -365) },
-    { label: "3개월", date: shiftDate(targetDate, -90) },
-    { label: "1개월", date: shiftDate(targetDate, -30) },
-    { label: "2주일", date: shiftDate(targetDate, -14) },
-    { label: "1주일", date: shiftDate(targetDate, -7) },
-    { label: "3일", date: shiftDate(targetDate, -3) },
-    { label: "1일", date: shiftDate(targetDate, -1) }
-  ];
-
-  return targets.map((target) => {
-    const point = historyPointOnOrBefore(points, target.date);
-    if (!point) {
-      return {
-        label: target.label,
-        date: null,
-        valueKrw: null,
-        deltaKrw: null,
-        rate: null
-      };
-    }
-
-    const deltaKrw = summary.totalIncomeKrw - point.totalIncomeKrw;
-    return {
-      label: target.label,
-      date: point.date,
-      valueKrw: point.totalIncomeKrw,
-      deltaKrw,
-      rate: periodReturnRate(deltaKrw, point.totalValueKrw, summary.totalValueKrw)
-    };
-  });
+  const totalKrw = summary.totalValueKrw - base.totalValueKrw;
+  const profitKrw = summary.totalIncomeKrw - base.totalIncomeKrw;
+  const fxNow = historyPointOnOrBefore(points, summary.date)?.fxGainKrw;
+  const fxKrw = fxNow === undefined || base.fxGainKrw === undefined ? null : fxNow - base.fxGainKrw;
+  return {
+    date: base.date,
+    baseValueKrw: base.totalValueKrw,
+    totalKrw,
+    profitKrw,
+    profitRate: periodReturnRate(profitKrw, base.totalValueKrw, summary.totalValueKrw),
+    flowKrw: totalKrw - profitKrw,
+    fxKrw,
+    priceKrw: fxKrw === null ? null : profitKrw - fxKrw
+  };
 }
 
 /** Simple Dietz return: profit over the assets held, counting money moved in or out for half of the period. */
@@ -450,72 +421,6 @@ function transactionFlowInsights(
       title: "계산 기준",
       detail: `0주 거래 ${excludedZeroTrades.toLocaleString("ko-KR")}건 제외 · 입금성 ${depositCount.toLocaleString("ko-KR")}건 참고 · 만기 ${ignoredMaturityCount.toLocaleString("ko-KR")}건 제외`,
       tone: excludedZeroTrades > 0 ? "warning" : "neutral"
-    });
-  }
-
-  return insights.slice(0, 5);
-}
-
-export function dashboardRiskInsights(
-  summary: Summary,
-  topAssets: AssetDetailItem[],
-  accountRows: BreakdownItem[],
-  bottomPerformers: PerformanceRow[],
-  points: HistoryPoint[],
-  targetDate: string
-) {
-  const insights: Array<{ title: string; detail: string; tone: "neutral" | "warning" | "negative" | "positive" }> = [];
-  const topAsset = topAssets[0];
-  const topAccount = accountRows[0];
-  const priceErrors = summary.assets.filter((asset) => asset.lastPriceError);
-  const monthPoint = historyPointOnOrBefore(points, shiftDate(targetDate, -30));
-
-  if (topAsset && (topAsset.totalShare ?? 0) >= 30) {
-    insights.push({
-      title: "종목 집중도 확인",
-      detail: `${topAsset.name} 비중이 ${formatPercent(topAsset.totalShare)}입니다.`,
-      tone: "warning"
-    });
-  }
-
-  if (topAccount && topAccount.share >= 45) {
-    insights.push({
-      title: "계좌 집중도 확인",
-      detail: `${topAccount.label} 계좌가 전체의 ${formatPercent(topAccount.share)}입니다.`,
-      tone: "warning"
-    });
-  }
-
-  const worst = bottomPerformers[0];
-  if (worst) {
-    insights.push({
-      title: "손실 종목 확인",
-      detail: `${worst.label} 수익률 ${formatPercent(worst.gainRate)} · 손익 ${compactSignedKrw(worst.gainKrw)}`,
-      tone: "negative"
-    });
-  }
-
-  if (priceErrors.length > 0) {
-    insights.push({
-      title: "시세 오류",
-      detail: `${priceErrors.slice(0, 2).map((asset) => asset.name).join(", ")}${priceErrors.length > 2 ? ` 외 ${priceErrors.length - 2}개` : ""}`,
-      tone: "negative"
-    });
-  }
-
-  if (!monthPoint) {
-    insights.push({
-      title: "기간 비교 데이터 부족",
-      detail: "한 달 전 기록이 없어 최근 변화 일부를 계산하지 못했습니다.",
-      tone: "neutral"
-    });
-  }
-
-  if (insights.length === 0) {
-    insights.push({
-      title: "특이사항 없음",
-      detail: "현재 데이터 기준 큰 집중, 손실, 시세 오류가 보이지 않습니다.",
-      tone: "positive"
     });
   }
 

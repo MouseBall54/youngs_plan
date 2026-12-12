@@ -22,10 +22,10 @@
     "Malgun Gothic", sans-serif;
   --font-family-heading: var(--font-family-body);
 
-  --color-accent: #174ea6;
-  --color-accent-muted: #e8effb;
-  --color-text-accent: #174ea6;
-  --color-icon-accent: #174ea6;
+  --color-accent: #334155;
+  --color-accent-muted: #e8ecf1;
+  --color-text-accent: #334155;
+  --color-icon-accent: #334155;
   --color-background-body: #f5f6f8;
 
   /* Red means profit here, so errors use burnt orange plus an icon. */
@@ -42,12 +42,13 @@
   --color-gain: #c9242b;
   --color-loss: #0a6ebd;
 
-  --chart-1: #174ea6;
-  --chart-2: #1d7a68;
+  /* No blue or red here: those two only ever mean loss and profit. */
+  --chart-1: #6b4fc0;
+  --chart-2: #12967a;
   --chart-3: #b8651b;
-  --chart-4: #7350b8;
-  --chart-5: #a33e6b;
-  --chart-6: #5b6b7a;
+  --chart-4: #b54aa0;
+  --chart-5: #6f8f1f;
+  --chart-6: #8f5bd0;
 }
 
 /* ---------- Page ---------- */
@@ -244,7 +245,6 @@ dd {
 
 .panel,
 .heroCard,
-.insightHero,
 .insightPanel,
 .simulationHero,
 .assetWorkspace {
@@ -289,9 +289,7 @@ dd {
 .simulationDetailItem,
 .mobileSummaryCard,
 .metricDetailItem,
-.periodCompareRow,
 .performanceRow,
-.dashboardRankRow,
 .riskInsightItem,
 .cashFlowMonthRow,
 .cashFlowInsight,
@@ -305,19 +303,7 @@ dd {
   border-top: 1px solid var(--color-border);
 }
 
-:is(
-    .assetItem,
-    .transactionItem,
-    .accountItem,
-    .simulationIncomeItem,
-    .mobileSummaryCard,
-    .periodCompareRow,
-    .performanceRow,
-    .dashboardRankRow,
-    .riskInsightItem,
-    .cashFlowMonthRow,
-    .allocationBreakdownItem
-  ):first-child {
+:is(.assetItem, .transactionItem, .accountItem, .simulationIncomeItem, .mobileSummaryCard, .performanceRow, .riskInsightItem, .cashFlowMonthRow, .allocationBreakdownItem):first-child {
   border-top: 0;
 }
 
@@ -336,8 +322,6 @@ dd {
 .metricDetailFooter,
 .metricDetailSectionHeader,
 .performanceRow,
-.dashboardRankMain,
-.dashboardRankMeta,
 .cashFlowMonthHead,
 .cashFlowMonthNet,
 .cashFlowReportItem,
@@ -357,7 +341,7 @@ dd {
   flex: 1 1 auto;
 }
 
-:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem, .periodCompareRow, .riskInsightItem, .cashFlowInsight)
+:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem, .riskInsightItem, .cashFlowInsight)
   :is(strong, span, small, em, b) {
   display: block;
   overflow-wrap: anywhere;
@@ -477,7 +461,6 @@ small.negative {
 
 /* Small label above its figure. */
 .heroReturns,
-.insightHeroStats,
 .simulationDetailMetrics,
 .simulationAssumptionSummary,
 .cashFlowSummaryGrid,
@@ -491,14 +474,13 @@ small.negative {
 }
 
 :is(.simulationDetailMetrics, .simulationAssumptionSummary, .cashFlowMonthStats) > span > *,
-:is(.insightHeroStats, .cashFlowSummaryGrid) > div > *,
+.cashFlowSummaryGrid > div > *,
 .heroAssetTotal > * {
   display: block;
 }
 
-:is(.insightHeroStats, .cashFlowSummaryGrid) > div > span,
+.cashFlowSummaryGrid > div > span,
 .heroAssetTotal > span,
-.insightHeroCopy > span,
 .simulationHero span,
 .mobileSummaryCardHeader > span,
 .mobileSummaryPrimary > span,
@@ -508,7 +490,6 @@ small.negative {
 .metricDetailHeader > div:first-child > span,
 .cashFlowMonthHead > span,
 .cashFlowMonthNet,
-.dashboardRankMeta,
 .cashFlowReportSummary span,
 .simulationFormPanelHeader span,
 .simulationFormPreview span {
@@ -547,10 +528,8 @@ small.negative {
 }
 
 .currencySplitBar,
-.liquiditySplitBar,
 .cashFlowStackTrack,
-.allocationBar,
-.dashboardRankBar {
+.allocationBar {
   display: flex;
   height: 8px;
   overflow: hidden;
@@ -562,7 +541,7 @@ small.negative {
   height: 12px;
 }
 
-:is(.currencySplitBar, .liquiditySplitBar, .allocationBar, .dashboardRankBar, .cashFlowStackTrack) :is(i, span) {
+:is(.currencySplitBar, .allocationBar, .cashFlowStackTrack) :is(i, span) {
   display: block;
   height: 100%;
 }
@@ -573,13 +552,8 @@ small.negative {
 }
 
 .currencySplitBarUsd,
-.currencyDotUsd,
-.liquiditySplitBar > span {
+.currencyDotUsd {
   background: var(--chart-1);
-}
-
-.liquiditySplitBar > i {
-  background: var(--color-border-emphasized);
 }
 
 .heroCurrencyLegend {
@@ -596,7 +570,6 @@ small.negative {
 .heroCurrencyLegend i,
 .allocationName i,
 .allocationSubLegend i,
-.dashboardRankMain i,
 :is(.chartLegend, .simulationLegend) i {
   display: inline-block;
   width: 10px;
@@ -925,7 +898,6 @@ small.negative {
 }
 
 .totalLine,
-.liquidLine,
 .simulationLine {
   fill: none;
   stroke-linejoin: round;
@@ -937,7 +909,6 @@ small.negative {
   stroke: var(--chart-1);
 }
 
-.liquidLine,
 .simulationLine.liquid {
   stroke: var(--chart-2);
 }
@@ -950,27 +921,15 @@ small.negative {
   stroke: var(--chart-4);
 }
 
-.totalArea {
-  fill: url("#totalAreaGradient");
-}
-
-.liquidArea {
-  fill: url("#liquidAreaGradient");
-}
-
 .chartMarker {
   fill: var(--color-background-surface);
-  stroke: var(--chart-2);
-  stroke-width: 0.8;
-}
-
-.simulationChartWrap .chartMarker,
-.activeTotalPoint {
   stroke: var(--chart-1);
+  stroke-width: 0.8;
 }
 
 .activeTotalPoint,
 .activeLiquidPoint {
+  stroke: var(--chart-1);
   fill: var(--color-background-surface);
   stroke-width: 2;
 }
@@ -1042,19 +1001,13 @@ small.negative {
 
 /* ---------- Insights ---------- */
 
-.insightHero {
-  display: grid;
-  gap: 16px;
-}
-
-.insightHeroCopy p {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-}
-
-.insightHeroStats b,
 .cashFlowSummaryGrid b {
   font-size: var(--font-size-lg);
+}
+
+.insightDashboard {
+  display: grid;
+  gap: 12px;
 }
 
 .insightGrid {
@@ -1096,21 +1049,31 @@ small.negative {
   border-left: 3px solid var(--color-text-warning);
 }
 
-.periodCompareRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 4px 16px;
+.changeTotal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 16px 0 8px;
 }
 
-.periodCompareRow > em {
-  min-width: 72px;
-  text-align: right;
+.changeTotal strong {
+  font-size: var(--font-size-2xl);
 }
 
-.dashboardRankBar {
-  height: 6px;
-  margin-top: 6px;
+.cashFlowPanel > summary {
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.cashFlowPanel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cashFlowPanel > summary h2::after {
+  content: " ›";
 }
 
 .cashFlowMonthRow {
@@ -1465,26 +1428,9 @@ button[aria-label="달력 열기"]::after {
 
 /* ---------- Simulation ---------- */
 
-.simulationHero {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 16px;
-}
-
 .simulationHero p {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
-}
-
-.simulationLiquidity {
-  display: grid;
-  align-content: center;
-  gap: 6px;
-}
-
-.simulationLiquidity > div:first-child {
-  display: flex;
-  justify-content: space-between;
 }
 
 .simulationPointDetail {
@@ -1545,6 +1491,12 @@ button[aria-label="달력 열기"]::after {
 /* ---------- Small screens ---------- */
 
 @media (max-width: 760px) {
+  /* The drawing shrinks with the screen; keep its labels readable. */
+  .chartYAxisTick text,
+  .chartFuture text {
+    font-size: 11px;
+  }
+
   .appShell {
     padding-inline: 10px;
   }

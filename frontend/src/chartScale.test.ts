@@ -2,20 +2,24 @@ import { describe, expect, it } from "vitest";
 import { timelineChartYAxisTicks } from "./chartScale";
 
 describe("timeline chart y-axis ticks", () => {
-  it("caps the top tick at the visible maximum plus 15 percent", () => {
-    const ticks = timelineChartYAxisTicks(470_000_000);
-
-    expect(ticks).toHaveLength(5);
-    expect(ticks.at(-1)?.value).toBeCloseTo(540_500_000, 0);
-    expect(ticks.at(-1)?.value).toBeLessThan(600_000_000);
+  it("frames the data with round numbers instead of starting at zero", () => {
+    expect(timelineChartYAxisTicks([396_000_000, 415_000_000])).toEqual([395_000_000, 400_000_000, 405_000_000, 410_000_000, 415_000_000]);
   });
 
-  it("keeps zero or invalid data safe for rendering", () => {
-    expect(timelineChartYAxisTicks(0).map((tick) => Number.isFinite(tick.value))).toEqual([true, true, true, true, true]);
-    expect(timelineChartYAxisTicks(Number.NaN).at(-1)?.value).toBe(1);
+  it("starts at zero when the data does", () => {
+    expect(timelineChartYAxisTicks([0, 400])).toEqual([0, 100, 200, 300, 400]);
   });
 
-  it("keeps the first tick at zero for baseline alignment", () => {
-    expect(timelineChartYAxisTicks(100_000_000)[0].value).toBe(0);
+  it("keeps a flat line from looking dramatic", () => {
+    const ticks = timelineChartYAxisTicks([100_000_000, 100_000_001]);
+    expect(ticks.at(-1)! - ticks[0]).toBeGreaterThanOrEqual(1_000_000);
+  });
+
+  it("stays safe without usable data", () => {
+    for (const values of [[], [0], [Number.NaN]]) {
+      const ticks = timelineChartYAxisTicks(values);
+      expect(ticks.length).toBeGreaterThan(1);
+      expect(ticks.every(Number.isFinite)).toBe(true);
+    }
   });
 });

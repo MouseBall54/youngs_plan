@@ -102,7 +102,7 @@ import {
   buildSummaryMetricDetails,
   overviewTotalIncomeDetail
 } from "./metricDetails";
-import { dashboardIncomePeriodRows, investmentReturnRate, overviewTodos } from "./insights";
+import { assetChange, investmentReturnRate, overviewTodos } from "./insights";
 import { MetricGrid } from "./MetricGrid";
 import {
   buildSimulation,
@@ -138,7 +138,7 @@ export function App() {
   const [transactions, setTransactions] = useState<AssetTransaction[]>(() => initialDashboard?.transactions ?? []);
   const [targetDate, setTargetDate] = useState(today);
   const [range, setRange] = useState(defaultHistoryRange);
-  const [trendView, setTrendView] = useState("chart");
+  const [trendView, setTrendView] = useState("total");
   const [isHistoryUpdating, setIsHistoryUpdating] = useState(() => !initialDashboard);
   const [status, setStatus] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -580,9 +580,7 @@ export function App() {
   ];
   const dayChange = summary?.dayChange ?? null;
   const dayChangeKrw = dayChange ? dayChange.priceKrw + dayChange.fxKrw : null;
-  const monthChangeKrw = summary
-    ? dashboardIncomePeriodRows(summary, comparisonHistory, targetDate).find((row) => row.label === "1개월")?.deltaKrw ?? null
-    : null;
+  const monthChangeKrw = summary ? assetChange(summary, comparisonHistory, "1m")?.profitKrw ?? null : null;
   const investmentRate = summary ? investmentReturnRate(summary.assets) : null;
   const todos = summary ? overviewTodos(summary.assets, targetDate) : [];
   const editingAssetPurchases = editingAssetId
@@ -1195,15 +1193,15 @@ export function App() {
             <div className="sectionHeader">
               <div>
                 <h2>기간별 추이</h2>
-                <span>매도 가능일 기준 현금화 가능/제한 자산</span>
+                <span>세로축은 변화가 보이도록 맞춰, 0부터 시작하지 않을 수 있습니다.</span>
               </div>
               <div className="sectionControls trendControls">
-                <Segmented label="추이 보기 방식" options={{ chart: "그래프", table: "테이블" }} value={trendView} onChange={setTrendView} />
+                <Segmented label="추이 보기 방식" options={{ total: "총자산", liquid: "현금화 가능", table: "표" }} value={trendView} onChange={setTrendView} />
                 <Segmented label="추이 기간" options={rangeLabels} value={range} onChange={changeRange} />
               </div>
             </div>
-            {trendView === "chart" ? (
-              <TimelineChart points={history} basisDate={targetDate} isUpdating={isHistoryUpdating} />
+            {trendView !== "table" ? (
+              <TimelineChart points={history} figure={trendView === "liquid" ? "liquidValueKrw" : "totalValueKrw"} basisDate={targetDate} isUpdating={isHistoryUpdating} />
             ) : (
               <LiquidityReleaseTable assets={summary?.assets ?? []} points={history} />
             )}
@@ -1226,7 +1224,6 @@ export function App() {
           summary={summary}
           history={comparisonHistory}
           transactions={transactions}
-          targetDate={targetDate}
         />
       )}
 

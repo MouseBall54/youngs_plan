@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayChange, estimateAssetValueKrw, summarizeByDate } from "../src/valuation.js";
+import { buildProjectionHistory, dayChange, estimateAssetValueKrw, summarizeByDate } from "../src/valuation.js";
 import type { AssetWithAccount } from "../src/types.js";
 
 const baseAsset: AssetWithAccount = {
@@ -220,6 +220,17 @@ describe("valuation", () => {
     expect(native("2026-06-02")).toBe(50 * 20);
     expect(native("2026-06-03")).toBe(70 * 20);
     expect(native("2026-06-04")).toBe(90 * 10);
+  });
+
+  it("adds up exchange-rate gains on dollars held, also for a day they were sold", () => {
+    const cash: AssetWithAccount = { ...baseAsset, type: "cash", ticker: null, quantity: null, averageCost: null, currentValue: 0, valuationDate: "2026-06-01" };
+    const points = buildProjectionHistory([cash], "2026-06-04", 4, {}, {}, {
+      fxRates: [["2026-06-01", 1000], ["2026-06-02", 1010], ["2026-06-03", 1030], ["2026-06-04", 1100]].map(([rateDate, rate]) => ({
+        baseCurrency: "USD", quoteCurrency: "KRW", rateDate: String(rateDate), rate: Number(rate), source: "yahoo" as const, createdAt: "", updatedAt: ""
+      })),
+      cashValues: [{ assetId: cash.id, date: "2026-06-01", value: 100 }, { assetId: cash.id, date: "2026-06-03", value: 0 }]
+    });
+    expect(points.map((point) => point.fxGainKrw)).toEqual([0, 1000, 3000, 3000]);
   });
 
   describe("dayChange", () => {

@@ -66,7 +66,7 @@ export function PanelTitle({ icon, title, detail }: { icon: ReactNode; title: st
     <div className="insightPanelTitle">
       <span>{icon}</span>
       <div>
-        <h3>{title}</h3>
+        <h2>{title}</h2>
         <p>{detail}</p>
       </div>
     </div>
