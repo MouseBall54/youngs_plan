@@ -261,6 +261,23 @@ async function getAssetById(client: pg.Pool | pg.PoolClient, id: string): Promis
   return result.rows[0] ?? null;
 }
 
+function assertAssetAmounts(input: {
+  type: string;
+  quantity?: number | null;
+  averageCost?: number | null;
+  currentValue?: number | null;
+}): void {
+  const hasQuantity = input.quantity != null;
+  const hasPrice = input.averageCost != null;
+  const requiresLot = input.type === "stock" || input.type === "dividend";
+  if (hasQuantity !== hasPrice || (requiresLot && !hasQuantity)) {
+    throw new Error("수량과 단가를 모두 숫자로 입력해 주세요.");
+  }
+  if (!hasQuantity && input.currentValue == null) {
+    throw new Error("수량과 단가 또는 평가액을 입력해 주세요.");
+  }
+}
+
 export async function createAsset(input: {
   accountId: string;
   type: string;
@@ -282,6 +299,7 @@ export async function createAsset(input: {
   autoConvertOnMaturity?: boolean | null;
   notes?: string | null;
 }): Promise<AssetWithAccount> {
+  assertAssetAmounts(input);
   const id = randomUUID();
   const result = await pool.query<AssetWithAccount>(
     `WITH inserted AS (
@@ -358,6 +376,7 @@ async function createAssetWithClient(
   client: pg.PoolClient,
   input: Parameters<typeof createAsset>[0]
 ): Promise<AssetWithAccount> {
+  assertAssetAmounts(input);
   const id = randomUUID();
   const result = await client.query<AssetWithAccount>(
     `WITH inserted AS (
@@ -452,6 +471,7 @@ export async function updateAsset(input: {
   autoConvertOnMaturity?: boolean | null;
   notes?: string | null;
 }): Promise<AssetWithAccount | null> {
+  assertAssetAmounts(input);
   const result = await pool.query<AssetWithAccount>(
     `WITH updated AS (
        UPDATE asset_items
@@ -1100,11 +1120,22 @@ async function createTransactionWithClient(
       throw new Error("매도/배당 거래에는 보유 자산 선택이 필요합니다.");
     }
 
-    const lots = await resolveTransactionLots(client, {
+    const openLots = await resolveTransactionLots(client, {
       assetId: input.assetId ?? null,
       positionKey: input.positionKey ?? null
     });
-    if (lots.length === 0) throw new Error("선택한 보유 자산을 찾을 수 없습니다.");
+    if (openLots.length === 0) throw new Error("선택한 보유 자산을 찾을 수 없습니다.");
+    const lots =
+      input.transactionType === "sell"
+        ? openLots.filter((lot) => lot.valuationDate <= input.transactionDate)
+        : openLots;
+    if (input.transactionType === "sell") {
+      const sellQuantity = input.quantity ?? 0;
+      const openQuantity = sumQuantity(openLots);
+      if (lots.length === 0 || (sellQuantity > sumQuantity(lots) && sellQuantity <= openQuantity)) {
+        throw new Error("매도일까지 매수한 수량보다 많이 매도할 수 없습니다. 매도일을 확인해 주세요.");
+      }
+    }
     const usdRateOnDate = lots.some((lot) => lot.currency === "USD" || lot.market === "us")
       ? await getLatestFxRateOnOrBefore("USD", "KRW", input.transactionDate)
       : null;
@@ -2023,6 +2054,10 @@ async function applyFifoSellLots(
   }
 
   return deductions;
+}
+
+function sumQuantity(lots: AssetWithAccount[]): number {
+  return lots.reduce((sum, lot) => sum + (lot.quantity ?? 0), 0);
 }
 
 function compareCreatedAt(left: string | Date, right: string | Date): number {

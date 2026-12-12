@@ -53,8 +53,12 @@ import {
   assetSaleRestrictionFormState,
   hasSaleRestrictionFormChanged,
   liquidFromForSaleRestrictionForm,
-  liquidFromForSaleRestrictionLot
+  liquidFromForSaleRestrictionLot,
+  normalizeNumberFields,
+  originalFxRate,
+  purchaseFxRateForLot
 } from "./assetFormState";
+import type { OriginalFx } from "./assetFormState";
 import { timelineChartYAxisTicks } from "./chartScale";
 import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
 import { groupedDividendIncomeRows, groupedUnrealizedGainRows, realizedGainDetailRows } from "./metricDetailGroups";
@@ -471,6 +475,8 @@ export function App() {
   const [tickerResults, setTickerResults] = useState<TickerSearchResult[]>([]);
   const [accountForm, setAccountForm] = useState<AccountForm>(emptyAccountForm());
   const [assetForm, setAssetForm] = useState<AssetForm>(emptyAssetForm);
+  const originalFxRef = useRef<OriginalFx | null>(null);
+  const originalFx = editingAssetId || editingTransactionId ? originalFxRef.current : null;
   const tradePanelRef = useRef<HTMLElement | null>(null);
   const historyCacheRef = useRef(
     new Map<string, HistoryPoint[]>(
@@ -707,12 +713,21 @@ export function App() {
       return;
     }
 
+    const storedRate = originalFxRate(originalFx, assetForm.valuationDate);
+    setAssetForm((current) => ({ ...current, purchaseFxRateToKrw: storedRate ?? "" }));
+    setIsLoadingFx(storedRate === null);
+
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      void syncUsdRates();
+      void syncUsdRates(storedRate !== null, () => cancelled);
     }, 350);
 
-    return () => window.clearTimeout(timer);
-  }, [assetForm.market, assetForm.currency, assetForm.valuationDate, tab, transactionMode]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      setIsLoadingFx(false);
+    };
+  }, [assetForm.market, assetForm.currency, assetForm.valuationDate, tab, transactionMode, editingAssetId, editingTransactionId]);
 
   useEffect(() => {
     if (
@@ -725,11 +740,16 @@ export function App() {
       return;
     }
 
+    const storedRate = originalFxRate(originalFx, assetForm.valuationDate);
+    setAssetForm((current) => ({ ...current, fxRateToKrw: storedRate ?? "" }));
+    if (storedRate) return;
+
+    setIsLoadingFx(true);
+
     let cancelled = false;
     const transactionDate = assetForm.valuationDate;
     const positionKey = assetForm.positionKey;
     const timer = window.setTimeout(() => {
-      setIsLoadingFx(true);
       fetchUsdKrwRate(transactionDate)
         .then((rate) => {
           if (cancelled) return;
@@ -760,8 +780,9 @@ export function App() {
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      setIsLoadingFx(false);
     };
-  }, [assetForm.positionKey, assetForm.market, assetForm.currency, assetForm.valuationDate, tab, transactionMode]);
+  }, [assetForm.positionKey, assetForm.market, assetForm.currency, assetForm.valuationDate, tab, transactionMode, editingTransactionId]);
 
   const tickerAssets = useMemo(() => summary?.assets.filter((asset) => asset.ticker) ?? [], [summary]);
   const displayedAssets = useMemo(() => aggregateAssetRows(summary?.assets ?? []), [summary]);
@@ -948,6 +969,17 @@ export function App() {
       setStatus(targetMessage);
       return;
     }
+    const { form: numericForm, error: numberError } = numericAssetForm(transactionMode, assetForm);
+    if (numberError) {
+      setFeedback("");
+      setStatus(numberError);
+      return;
+    }
+    if (isLoadingFx || isUsdRateMissing(transactionMode, numericForm)) {
+      setFeedback("");
+      setStatus(isLoadingFx ? "환율을 조회하고 있습니다. 잠시 후 다시 저장해 주세요." : "달러 거래의 환율을 입력해 주세요.");
+      return;
+    }
 
     try {
       setFeedback("");
@@ -955,18 +987,18 @@ export function App() {
       setIsSavingAsset(true);
       const transactionPayload =
         transactionMode === "buy"
-          ? buyTransactionPayload(assetForm)
+          ? buyTransactionPayload(numericForm)
           : transactionMode === "sell"
-            ? sellTransactionPayload(assetForm)
-            : dividendTransactionPayload(assetForm);
+            ? sellTransactionPayload(numericForm)
+            : dividendTransactionPayload(numericForm);
 
       if (editingTransactionId) {
         await updateTransaction(editingTransactionId, transactionPayload);
       } else if (editingAssetId && transactionMode === "buy") {
         if (editingAssetLotIds.length > 1) {
-          await updateAggregateAssetLinkage();
+          await updateAggregateAssetLinkage(numericForm);
         } else {
-          const payload = assetPayload(assetForm);
+          const payload = assetPayload(numericForm);
           await updateAsset(editingAssetId, payload);
         }
       } else if (transactionMode === "buy") {
@@ -1124,10 +1156,13 @@ export function App() {
     setTickerResults([]);
   }
 
-  async function syncUsdRates() {
+  async function syncUsdRates(keepPurchaseRate: boolean, isCancelled: () => boolean) {
     try {
-      setIsLoadingFx(true);
-      const [purchaseRate, currentRate] = await Promise.all([fetchUsdKrwRate(assetForm.valuationDate), fetchUsdKrwRate()]);
+      const [purchaseRate, currentRate] = await Promise.all([
+        keepPurchaseRate ? null : fetchUsdKrwRate(assetForm.valuationDate),
+        fetchUsdKrwRate()
+      ]);
+      if (isCancelled()) return;
       setAssetForm((current) => {
         if (current.market !== "us" || current.currency !== "USD") {
           return current;
@@ -1135,21 +1170,25 @@ export function App() {
 
         return {
           ...current,
-          purchaseFxRateToKrw: Math.round(purchaseRate.rate * 100) / 100 + "",
+          purchaseFxRateToKrw: purchaseRate ? Math.round(purchaseRate.rate * 100) / 100 + "" : current.purchaseFxRateToKrw,
           fxRateToKrw: Math.round(currentRate.rate * 100) / 100 + "",
-          maturityFxRateToKrw: current.type === "bond" ? Math.round(currentRate.rate * 100) / 100 + "" : current.maturityFxRateToKrw
+          maturityFxRateToKrw: current.type === "bond" && !(originalFx && Number(current.maturityFxRateToKrw) > 1) ? Math.round(currentRate.rate * 100) / 100 + "" : current.maturityFxRateToKrw
         };
       });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "환율을 불러오지 못했습니다.");
+      if (!isCancelled()) setStatus(error instanceof Error ? error.message : "환율을 불러오지 못했습니다.");
     } finally {
-      setIsLoadingFx(false);
+      if (!isCancelled()) setIsLoadingFx(false);
     }
   }
 
   function startAssetEdit(asset: AssetValuation) {
     const lotIds = asset.lotIds ?? [asset.id];
     const lots = (summary?.assets ?? []).filter((item) => lotIds.includes(item.id));
+    originalFxRef.current =
+      asset.currency === "USD" ? { date: asset.valuationDate, rate: asset.purchaseFxRateToKrw.toString() } : null;
+    setTransactionMode("buy");
+    setTickerResults([]);
     setEditingAssetId(asset.id);
     setEditingAssetLotIds(lotIds);
     setEditingTransactionId(null);
@@ -1159,15 +1198,15 @@ export function App() {
     requestTradePanelFocus();
   }
 
-  async function updateAggregateAssetLinkage() {
+  async function updateAggregateAssetLinkage(form: AssetForm) {
     const lots = (summary?.assets ?? []).filter((asset) => editingAssetLotIds.includes(asset.id));
     if (lots.length !== editingAssetLotIds.length) {
       throw new Error("합산 자산의 개별 lot 정보를 찾지 못했습니다.");
     }
 
-    const updateSaleRestriction = hasSaleRestrictionFormChanged(lots, assetForm);
+    const updateSaleRestriction = hasSaleRestrictionFormChanged(lots, form);
 
-    await Promise.all(lots.map((asset) => updateAsset(asset.id, assetLinkagePayload(asset, assetForm, updateSaleRestriction))));
+    await Promise.all(lots.map((asset) => updateAsset(asset.id, assetLinkagePayload(asset, form, updateSaleRestriction))));
   }
 
   function startTransactionEdit(transaction: AssetTransaction) {
@@ -1179,6 +1218,8 @@ export function App() {
       setStatus("입금 거래는 파일 거래내역 표시용으로 등록되어 수정할 수 없습니다.");
       return;
     }
+    originalFxRef.current =
+      transaction.currency === "USD" ? { date: transaction.transactionDate, rate: transaction.fxRateToKrw.toString() } : null;
     setEditingAssetId(null);
     setEditingAssetLotIds([]);
     setEditingTransactionId(transaction.id);
@@ -1677,7 +1718,9 @@ export function App() {
                   isLoadingFx={isLoadingFx}
                   tickerResults={tickerResults}
                   onModeChange={(mode) => {
+                    if (mode === transactionMode) return;
                     setTransactionMode(mode);
+                    setEditingTransactionId(null);
                     setTickerResults([]);
                     setEditingAssetId(null);
                     setEditingAssetLotIds([]);
@@ -3650,13 +3693,14 @@ function AssetFormView({
       .map(normalizeAssetName)
       .some((value) => value.includes(query));
   });
-  const estimatedSellGain = mode === "sell" && selectedPosition ? estimateSellGain(selectedPosition, form) : null;
+  const { form: numericForm } = numericAssetForm(mode, form);
+  const estimatedSellGain = mode === "sell" && selectedPosition ? estimateSellGain(selectedPosition, numericForm) : null;
   const estimatedSellRate =
     mode === "sell" && selectedPosition
-      ? estimateSellRate(selectedPosition, form)
+      ? estimateSellRate(selectedPosition, numericForm)
       : null;
-  const estimatedDividend = mode === "dividend" ? toNumberOrNull(form.currentValue) ?? 0 : 0;
-  const fxRate = Number(form.fxRateToKrw || selectedPosition?.fxRateToKrw || 1);
+  const estimatedDividend = mode === "dividend" ? toNumberOrNull(numericForm.currentValue) ?? 0 : 0;
+  const fxRate = Number(numericForm.fxRateToKrw || selectedPosition?.fxRateToKrw || 1);
   const needsTargetSelection = mode === "buy" ? !form.accountId : !form.positionKey;
   const fxRateLabel = mode === "sell" ? "매도 환율" : mode === "dividend" ? "배당 환율" : "현재 환율";
   const fxRateHelp = isLoadingFx
@@ -3669,14 +3713,14 @@ function AssetFormView({
   const isLinkOnlyEdit = isAggregateAssetEdit && mode === "buy";
   const sellAllQuantity = mode === "sell" ? selectedPosition?.quantity ?? null : null;
   const isSellAllSelected =
-    sellAllQuantity !== null && Math.abs((toNumberOrNull(form.quantity) ?? -1) - sellAllQuantity) < 0.000001;
+    sellAllQuantity !== null && Math.abs((toNumberOrNull(numericForm.quantity) ?? -1) - sellAllQuantity) < 0.000001;
   const canSellAll = sellAllQuantity !== null && sellAllQuantity > 0 && !isLinkOnlyEdit;
 
   return (
     <form className="assetForm" noValidate onSubmit={onSubmit}>
       {isLinkOnlyEdit && (
         <div className="formNotice">
-          합산 자산은 분류, 티커 연동, 매도 제한 정보만 일괄 수정합니다. 수량, 원가, 매수일은 각 거래 lot 값을 유지합니다.
+          합산 자산은 분류, 티커 연동, 매도 제한 정보만 일괄 수정합니다. 수량, 원가, 매수 환율, 매수일은 각 거래 lot 값을 유지합니다.
         </div>
       )}
       <section className="formSection">
@@ -3925,6 +3969,7 @@ function AssetFormView({
                 inputMode="decimal"
                 name="purchaseFxRateToKrw"
                 value={form.purchaseFxRateToKrw}
+                disabled={isLinkOnlyEdit}
                 onChange={(event) => onChange({ ...form, purchaseFxRateToKrw: event.target.value })}
               />
             </label>
@@ -4040,8 +4085,8 @@ function AssetFormView({
                   />
                 </div>
                 <div className="tradePreview compact">
-                  <span>예상 만기 상환 {formatNativeAmount(toNumberOrNull(form.maturityAmount) ?? 0, form.maturityCurrency || form.currency)}</span>
-                  <b className={gainClass(estimateMaturityGain(form))}>예상 확정손익 {formatSignedKrw(estimateMaturityGain(form))}</b>
+                  <span>예상 만기 상환 {formatNativeAmount(toNumberOrNull(numericForm.maturityAmount) ?? 0, form.maturityCurrency || form.currency)}</span>
+                  <b className={gainClass(estimateMaturityGain(numericForm))}>예상 확정손익 {formatSignedKrw(estimateMaturityGain(numericForm))}</b>
                 </div>
               </div>
             )}
@@ -4058,15 +4103,15 @@ function AssetFormView({
 
       <TradeSaveSummary
         mode={mode}
-        form={form}
+        form={numericForm}
         selectedPosition={selectedPosition}
         estimatedSellGain={estimatedSellGain}
         estimatedSellRate={estimatedSellRate}
         estimatedDividendKrw={estimatedDividend * fxRate}
       />
-      <button type="submit" disabled={!accounts.length || isSaving}>
+      <button type="submit" disabled={!accounts.length || isSaving || isLoadingFx}>
         <Plus size={18} />
-        {isSaving ? "저장 중" : `${transactionLabels[mode]} 저장`}
+        {isSaving ? "저장 중" : isLoadingFx ? "환율 조회 중" : `${transactionLabels[mode]} 저장`}
       </button>
     </form>
   );
@@ -7414,6 +7459,25 @@ function estimateAssetNativeCost(asset: AssetValuation) {
   return estimateAssetNativeValue(asset);
 }
 
+function numericAssetForm(mode: TransactionMode, form: AssetForm) {
+  const hasFxRate = form.currency !== "KRW" || form.market === "other";
+
+  return normalizeNumberFields(form, {
+    ...(mode === "buy" && { averageCost: "평균단가" }),
+    currentValue: mode === "sell" ? "매도단가" : mode === "dividend" ? "배당금" : "현재가·평가액",
+    ...(mode !== "dividend" && { quantity: "수량" }),
+    ...(mode === "buy" && hasFxRate && { purchaseFxRateToKrw: "매수 환율" }),
+    ...(hasFxRate && { fxRateToKrw: "환율" }),
+    ...(mode === "buy" && form.type === "bond" && { maturityAmount: "만기 상환금액", maturityFxRateToKrw: "상환 환율" })
+  });
+}
+
+function isUsdRateMissing(mode: TransactionMode, form: AssetForm) {
+  if (form.currency !== "USD") return false;
+  const rates = mode === "buy" ? [form.purchaseFxRateToKrw, form.fxRateToKrw] : [form.fxRateToKrw];
+  return rates.some((rate) => Number(rate) <= 1);
+}
+
 function assetPayload(form: AssetForm) {
   const { isSaleRestricted, ...payload } = form;
   const isKrwAsset = form.currency === "KRW" && form.market !== "other";
@@ -7454,7 +7518,7 @@ function assetLinkagePayload(asset: AssetValuation, form: AssetForm, updateSaleR
     averageCost: asset.averageCost,
     currentValue: asset.currentValue,
     valuationDate: asset.valuationDate,
-    purchaseFxRateToKrw: isKrwAsset ? 1 : Number(form.purchaseFxRateToKrw || asset.purchaseFxRateToKrw || 1),
+    purchaseFxRateToKrw: purchaseFxRateForLot(asset, form),
     fxRateToKrw: isKrwAsset ? 1 : Number(form.fxRateToKrw || asset.fxRateToKrw || 1),
     liquidFrom: updateSaleRestriction ? liquidFromForSaleRestrictionLot(asset, form) : asset.liquidFrom,
     maturityDate: asset.maturityDate,

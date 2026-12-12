@@ -268,6 +268,61 @@ describe("asset transactions", () => {
     expect(restored.map((asset) => asset.quantity)).toEqual([10, 10]);
   });
 
+  it("rejects sells dated before the shares were bought", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const buy = (transactionDate: string) =>
+      db.createTransaction({
+        transactionType: "buy",
+        accountId: account.id,
+        type: "stock",
+        name: "Backdated",
+        market: "domestic",
+        ticker: "000001.KS",
+        currency: "KRW",
+        quantity: 10,
+        price: 100,
+        transactionDate
+      });
+    const first = await buy("2026-01-10");
+    await buy("2026-03-10");
+    const sell = (transactionDate: string, quantity: number) =>
+      db.createTransaction({
+        transactionType: "sell",
+        positionKey: first.positionKey,
+        quantity,
+        price: 120,
+        currency: "KRW",
+        transactionDate
+      });
+
+    await expect(sell("2026-01-09", 1)).rejects.toThrow("매도일");
+    await expect(sell("2026-02-01", 11)).rejects.toThrow("매도일");
+    await expect(sell("2026-03-10", 21)).rejects.toThrow("보유 수량보다");
+    expect((await sell("2026-02-01", 10)).lots).toHaveLength(1);
+    expect((await sell("2026-03-10", 10)).quantity).toBe(10);
+  });
+
+  it("rejects buys and asset edits with a missing quantity or price", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const base = {
+      transactionType: "buy" as const,
+      accountId: account.id,
+      name: "Incomplete",
+      market: "domestic",
+      currency: "KRW",
+      transactionDate: "2026-01-10"
+    };
+    await expect(db.createTransaction({ ...base, type: "stock", quantity: null, price: 100 })).rejects.toThrow("수량과 단가");
+    await expect(db.createTransaction({ ...base, type: "stock", quantity: 1, price: null })).rejects.toThrow("수량과 단가");
+    await expect(db.createTransaction({ ...base, type: "stock", currentValue: 100 })).rejects.toThrow("수량과 단가");
+    await expect(db.createTransaction({ ...base, type: "real_estate" })).rejects.toThrow("평가액");
+    await db.createTransaction({ ...base, type: "real_estate", currentValue: 1_000 });
+
+    await db.createTransaction({ ...base, type: "stock", quantity: 1, price: 100 });
+    const asset = (await db.listAssets()).find((item) => item.type === "stock")!;
+    await expect(db.updateAsset({ ...asset, quantity: null })).rejects.toThrow("수량과 단가");
+  });
+
   it("adds sell proceeds to same-account cash and reverses them on delete", async () => {
     const account = await db.createAccount({ name: "Brokerage" });
     const buy = await db.createTransaction(buyInput(account.id, { quantity: 10, price: 100, ticker: "AAA" }));

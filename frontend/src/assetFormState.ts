@@ -36,3 +36,34 @@ export function hasSaleRestrictionFormChanged(assets: SaleRestrictionAsset[], fo
   const current = assetSaleRestrictionFormState(assets);
   return current.isSaleRestricted !== form.isSaleRestricted || (form.isSaleRestricted && current.liquidFrom !== form.liquidFrom);
 }
+
+const numberPattern = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+const groupedNumberPattern = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
+
+export function normalizeNumberFields<T extends object>(form: T, labels: Partial<Record<keyof T, string>>): { form: T; error: string } {
+  const next = { ...form };
+  const invalid: string[] = [];
+
+  for (const key of Object.keys(labels) as Array<keyof T>) {
+    const text = String(form[key]).trim();
+    const isValid = text === "" || numberPattern.test(text) || groupedNumberPattern.test(text);
+    if (!isValid) invalid.push(labels[key] ?? "");
+    next[key] = (isValid ? text.replaceAll(",", "") : "") as T[keyof T];
+  }
+
+  return { form: next, error: invalid.length > 0 ? `숫자로 입력해 주세요: ${invalid.join(", ")}` : "" };
+}
+
+export type OriginalFx = { date: string; rate: string };
+
+export function originalFxRate(original: OriginalFx | null, date: string) {
+  return original?.date === date ? original.rate : null;
+}
+
+export function purchaseFxRateForLot(
+  lot: { currency: string; purchaseFxRateToKrw: number },
+  form: { currency: string; purchaseFxRateToKrw: string }
+) {
+  if (lot.currency === form.currency) return lot.purchaseFxRateToKrw;
+  return form.currency === "KRW" ? 1 : Number(form.purchaseFxRateToKrw || 1);
+}
