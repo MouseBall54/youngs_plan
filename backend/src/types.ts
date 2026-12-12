@@ -9,9 +9,11 @@ export type Account = {
   id: string;
   name: string;
   institution: string | null;
+  iconKey: string | null;
   liquidityRestricted: boolean;
   liquidityUnlockDate: string | null;
   liquidityRestrictionReason: string | null;
+  archivedAt: string | null;
   createdAt: string;
 };
 
@@ -67,6 +69,12 @@ export type AssetQuantityHistory = {
   quantity: number | null;
 };
 
+export type CashValueHistory = {
+  assetId: string;
+  date: string;
+  value: number;
+};
+
 export type AssetTransaction = {
   id: string;
   assetId: string | null;
@@ -87,6 +95,19 @@ export type AssetTransaction = {
   createdAt: string;
   assetName: string | null;
   ticker: string | null;
+  lots: AssetTransactionLot[];
+  affectsCash: boolean;
+};
+
+export type AssetTransactionLot = {
+  assetId: string;
+  assetName: string;
+  ticker: string | null;
+  currency: string;
+  quantity: number;
+  averageCost: number | null;
+  purchaseFxRateToKrw: number;
+  realizedGainKrw: number;
 };
 
 export type AssetPosition = AssetValuation & {
@@ -207,6 +228,8 @@ export type DashboardSnapshotPayload = {
   accounts: Account[];
   summary: Summary;
   positions: AssetPosition[];
+  currentAssets: AssetValuation[];
+  currentPositions: AssetPosition[];
   history: HistoryPoint[];
   transactions: AssetTransaction[];
 };

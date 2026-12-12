@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { buildProjectionHistory, mergeHistoryPoints, summarizeByDate } from "../src/valuation.js";
+import { koreanDateString } from "../src/date.js";
+import { buildProjectionHistory, summarizeByDate } from "../src/valuation.js";
 
 let db: typeof import("../src/db.js");
 let databaseUrl: string;
@@ -59,11 +60,13 @@ describe("asset transactions", () => {
     const account = await db.createAccount({
       name: "ISA",
       institution: "Brokerage",
+      iconKey: "brokerage",
       liquidityRestricted: true,
       liquidityUnlockDate: "2028-12-31",
       liquidityRestrictionReason: "ISA"
     });
 
+    expect(account.iconKey).toBe("brokerage");
     expect(account.liquidityRestricted).toBe(true);
     expect(account.liquidityUnlockDate).toBe("2028-12-31");
     expect(account.liquidityRestrictionReason).toBe("ISA");
@@ -71,14 +74,46 @@ describe("asset transactions", () => {
     const updated = await db.updateAccount(account.id, {
       name: "ISA",
       institution: "Brokerage",
+      iconKey: "pension",
       liquidityRestricted: false,
       liquidityUnlockDate: "2028-12-31",
       liquidityRestrictionReason: "ISA"
     });
 
+    expect(updated?.iconKey).toBe("pension");
     expect(updated?.liquidityRestricted).toBe(false);
     expect(updated?.liquidityUnlockDate).toBeNull();
     expect(updated?.liquidityRestrictionReason).toBeNull();
+  });
+
+  it("sets editable KRW and USD cash balances for accounts", async () => {
+    const account = await db.createAccount({
+      name: "Brokerage",
+      cashKrw: 1_000,
+      cashUsd: 25,
+      cashUsdFxRateToKrw: 1300
+    });
+
+    expect(await cashRows()).toEqual([
+      expect.objectContaining({ accountId: account.id, market: "domestic", currency: "KRW", currentValue: 1_000 }),
+      expect.objectContaining({ accountId: account.id, market: "us", currency: "USD", currentValue: 25 })
+    ]);
+
+    await db.updateAccount(account.id, {
+      name: "Brokerage",
+      cashKrw: 200,
+      cashUsd: 10,
+      cashUsdFxRateToKrw: 1300
+    });
+
+    const targetDate = koreanDateString();
+    const summary = summarizeByDate(await db.listAssets(), targetDate);
+
+    expect(await cashRows()).toEqual([
+      expect.objectContaining({ accountId: account.id, currency: "KRW", currentValue: 200 }),
+      expect.objectContaining({ accountId: account.id, currency: "USD", currentValue: 10 })
+    ]);
+    expect(summary.totalValueKrw).toBe(13_200);
   });
 
   it("keeps the original buy transaction when an update fails", async () => {
@@ -229,9 +264,291 @@ describe("asset transactions", () => {
 
     await db.deleteTransaction(sell.id);
     const restored = (
-      await db.pool.query<{ quantity: number }>("SELECT quantity::float AS quantity FROM asset_items ORDER BY valuation_date ASC")
+      await db.pool.query<{ quantity: number }>("SELECT quantity::float AS quantity FROM asset_items WHERE type <> 'cash' ORDER BY valuation_date ASC")
     ).rows;
     expect(restored.map((asset) => asset.quantity)).toEqual([10, 10]);
+  });
+
+  it("rejects sells dated before the shares were bought", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const buy = (transactionDate: string) =>
+      db.createTransaction({
+        transactionType: "buy",
+        accountId: account.id,
+        type: "stock",
+        name: "Backdated",
+        market: "domestic",
+        ticker: "000001.KS",
+        currency: "KRW",
+        quantity: 10,
+        price: 100,
+        transactionDate,
+        externalDeposit: true
+      });
+    const first = await buy("2026-01-10");
+    await buy("2026-03-10");
+    const sell = (transactionDate: string, quantity: number) =>
+      db.createTransaction({
+        transactionType: "sell",
+        positionKey: first.positionKey,
+        quantity,
+        price: 120,
+        currency: "KRW",
+        transactionDate
+      });
+
+    await expect(sell("2026-01-09", 1)).rejects.toThrow("매도일");
+    await expect(sell("2026-02-01", 11)).rejects.toThrow("매도일");
+    await expect(sell("2026-03-10", 21)).rejects.toThrow("보유 수량보다");
+    expect((await sell("2026-02-01", 10)).lots).toHaveLength(1);
+    expect((await sell("2026-03-10", 10)).quantity).toBe(10);
+  });
+
+  it("rejects buys and asset edits with a missing quantity or price", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const base = {
+      transactionType: "buy" as const,
+      accountId: account.id,
+      name: "Incomplete",
+      market: "domestic",
+      currency: "KRW",
+      transactionDate: "2026-01-10",
+      externalDeposit: true
+    };
+    await expect(db.createTransaction({ ...base, type: "stock", quantity: null, price: 100 })).rejects.toThrow("수량과 단가");
+    await expect(db.createTransaction({ ...base, type: "stock", quantity: 1, price: null })).rejects.toThrow("수량과 단가");
+    await expect(db.createTransaction({ ...base, type: "stock", currentValue: 100 })).rejects.toThrow("수량과 단가");
+    await expect(db.createTransaction({ ...base, type: "real_estate" })).rejects.toThrow("평가액");
+    await db.createTransaction({ ...base, type: "real_estate", currentValue: 1_000 });
+
+    await db.createTransaction({ ...base, type: "stock", quantity: 1, price: 100 });
+    const asset = (await db.listAssets()).find((item) => item.type === "stock")!;
+    await expect(db.updateAsset({ ...asset, quantity: null })).rejects.toThrow("수량과 단가");
+  });
+
+  it("adds sell proceeds to same-account cash and reverses them on delete", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const buy = await db.createTransaction(buyInput(account.id, { quantity: 10, price: 100, ticker: "AAA" }));
+
+    const sell = await db.createTransaction({
+      transactionType: "sell",
+      positionKey: buy.positionKey,
+      quantity: 4,
+      price: 150,
+      currency: "KRW",
+      fxRateToKrw: 1,
+      transactionDate: "2026-01-10"
+    });
+
+    const cashAfterSell = await cashRows();
+    expect(cashAfterSell).toEqual([
+      expect.objectContaining({
+        accountId: account.id,
+        name: "현금",
+        currency: "KRW",
+        currentValue: 600
+      })
+    ]);
+
+    await db.deleteTransaction(sell.id);
+
+    const cashAfterDelete = await cashRows();
+    expect(cashAfterDelete).toEqual([
+      expect.objectContaining({
+        currentValue: 0
+      })
+    ]);
+  });
+
+  it("adds sell proceeds to existing cash only in the sold asset account", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const otherAccount = await db.createAccount({ name: "Other Brokerage" });
+    const otherCash = await db.createAsset(assetInput(otherAccount.id, { name: "현금", currentValue: 500 }));
+    const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 1_100 }));
+    const buy = await db.createTransaction(buyInput(account.id, { quantity: 10, price: 100, ticker: "AAA" }));
+
+    await db.createTransaction({
+      transactionType: "sell",
+      positionKey: buy.positionKey,
+      quantity: 4,
+      price: 150,
+      currency: "KRW",
+      fxRateToKrw: 1,
+      transactionDate: "2026-01-10"
+    });
+
+    expect(await cashValue(cash.id)).toBe(700);
+    expect(await cashValue(otherCash.id)).toBe(500);
+  });
+
+  it("deducts same-account cash for buys without going negative and restores the deducted amount on delete", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const otherAccount = await db.createAccount({ name: "Other Brokerage" });
+    const otherCash = await db.createAsset(assetInput(otherAccount.id, { name: "현금", currentValue: 500 }));
+    const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 1_000 }));
+
+    const buy = await db.createTransaction(buyInput(account.id, { quantity: 15, price: 100, ticker: "AAA" }));
+
+    expect(await cashValue(cash.id)).toBe(0);
+    expect(await cashValue(otherCash.id)).toBe(500);
+    const links = (
+      await db.pool.query<{ assetId: string; amount: number }>(
+        `SELECT asset_id AS "assetId", amount::float AS amount
+         FROM asset_transaction_cash_links
+         WHERE transaction_id = $1`,
+        [buy.id]
+      )
+    ).rows;
+    expect(links).toEqual([{ assetId: cash.id, amount: 1_500 }]);
+
+    await db.deleteTransaction(buy.id);
+
+    expect(await cashValue(cash.id)).toBe(1_000);
+  });
+
+  it("deducts USD cash for US buys without touching KRW cash or going negative", async () => {
+    const account = await db.createAccount({ name: "US Brokerage" });
+    const krwCash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 1_000 }));
+    const usdCash = await db.createAsset(
+      assetInput(account.id, {
+        name: "현금",
+        market: "us",
+        currency: "USD",
+        currentValue: 250,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300
+      })
+    );
+
+    const buy = await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "KRW",
+        quantity: 3,
+        price: 100,
+        currentValue: 100,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300,
+        ticker: "AAA"
+      })
+    );
+
+    expect(buy.currency).toBe("USD");
+    expect(await cashValue(usdCash.id)).toBe(0);
+    expect(await cashValue(krwCash.id)).toBe(1_000);
+    const links = (
+      await db.pool.query<{ assetId: string; amount: number }>(
+        `SELECT asset_id AS "assetId", amount::float AS amount
+         FROM asset_transaction_cash_links
+         WHERE transaction_id = $1`,
+        [buy.id]
+      )
+    ).rows;
+    expect(links).toEqual([{ assetId: usdCash.id, amount: 300 }]);
+  });
+
+  it("adds US sell proceeds to USD cash even if the request currency is KRW", async () => {
+    const account = await db.createAccount({ name: "US Brokerage" });
+    const buy = await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "USD",
+        quantity: 10,
+        price: 100,
+        currentValue: 100,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300,
+        ticker: "AAA"
+      })
+    );
+
+    const sell = await db.createTransaction({
+      transactionType: "sell",
+      positionKey: buy.positionKey,
+      quantity: 2,
+      price: 200,
+      currency: "KRW",
+      fxRateToKrw: 1350,
+      transactionDate: "2026-01-10"
+    });
+
+    expect(sell.currency).toBe("USD");
+    expect(await cashRows()).toEqual([
+      expect.objectContaining({
+        accountId: account.id,
+        market: "us",
+        currency: "USD",
+        currentValue: 400
+      })
+    ]);
+  });
+
+  it("returns realized sell lot details for currency gain breakdowns", async () => {
+    const account = await db.createAccount({ name: "US Brokerage" });
+    const firstBuy = await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "USD",
+        quantity: 10,
+        price: 100,
+        currentValue: 100,
+        purchaseFxRateToKrw: 1200,
+        fxRateToKrw: 1200,
+        ticker: "AAA"
+      })
+    );
+    await db.createTransaction(
+      buyInput(account.id, {
+        market: "us",
+        currency: "USD",
+        quantity: 10,
+        price: 150,
+        currentValue: 150,
+        purchaseFxRateToKrw: 1300,
+        fxRateToKrw: 1300,
+        ticker: "AAA",
+        transactionDate: "2026-01-02"
+      })
+    );
+
+    const sell = await db.createTransaction({
+      transactionType: "sell",
+      positionKey: firstBuy.positionKey,
+      quantity: 15,
+      price: 200,
+      currency: "USD",
+      fxRateToKrw: 1400,
+      transactionDate: "2026-01-10"
+    });
+
+    expect(sell.realizedGainKrw).toBe(2_025_000);
+    expect(sell.lots).toEqual([
+      expect.objectContaining({
+        quantity: 10,
+        averageCost: 100,
+        purchaseFxRateToKrw: 1200,
+        currency: "USD",
+        realizedGainKrw: 1_600_000
+      }),
+      expect.objectContaining({
+        quantity: 5,
+        averageCost: 150,
+        purchaseFxRateToKrw: 1300,
+        currency: "USD",
+        realizedGainKrw: 425_000
+      })
+    ]);
+
+    const listedSell = (await db.listTransactions()).find((transaction) => transaction.id === sell.id);
+    expect(listedSell?.lots.map((lot) => ({
+      quantity: lot.quantity,
+      averageCost: lot.averageCost,
+      purchaseFxRateToKrw: lot.purchaseFxRateToKrw,
+      realizedGainKrw: lot.realizedGainKrw
+    }))).toEqual([
+      { quantity: 10, averageCost: 100, purchaseFxRateToKrw: 1200, realizedGainKrw: 1_600_000 },
+      { quantity: 5, averageCost: 150, purchaseFxRateToKrw: 1300, realizedGainKrw: 425_000 }
+    ]);
   });
 
   it("calculates dividend income in KRW", async () => {
@@ -314,6 +631,187 @@ describe("asset transactions", () => {
 });
 
 describe("history and price persistence", () => {
+  describe("account cash ledger", () => {
+    const usd = { market: "us", currency: "USD", ticker: "AAA" };
+    const cashHistory = async (assetId: string) =>
+      Object.fromEntries((await db.listCashValueHistory([assetId])).map((row) => [row.date, row.value]));
+    const transactionsOf = async (type: string) => (await db.listTransactions()).filter((item) => item.transactionType === type);
+
+    it("keeps past balances when cash changes later", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 1_000 }));
+      await db.createTransaction(buyInput(account.id, { quantity: 6, transactionDate: "2026-02-01", ticker: "AAA", externalDeposit: false }));
+
+      expect(await cashHistory(cash.id)).toEqual({ "2026-01-01": 1_000, "2026-02-01": 400 });
+      const assets = await db.listAssetsForHistory("2026-12-31");
+      const data = {
+        quantities: await db.listAssetQuantityHistory(assets.map((asset) => asset.id)),
+        cashValues: await db.listCashValueHistory(assets.map((asset) => asset.id))
+      };
+      const points = buildProjectionHistory(assets, "2026-02-02", 5, {}, {}, data);
+      expect(points.map((point) => point.totalValueKrw)).toEqual([1_000, 1_000, 1_000, 1_000, 1_000]);
+    });
+
+    it("refuses a buy without enough cash and records an external deposit once confirmed", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 100 }));
+      await expect(db.createTransaction(buyInput(account.id, { externalDeposit: false }))).rejects.toMatchObject({
+        shortage: 900,
+        currency: "KRW"
+      });
+      expect(await cashValue(cash.id)).toBe(100);
+      expect(await db.listTransactions()).toHaveLength(0);
+
+      const buy = await db.createTransaction(buyInput(account.id));
+      expect(await cashValue(cash.id)).toBe(0);
+      expect((await transactionsOf("deposit")).map((item) => item.amount)).toEqual([900]);
+
+      await db.updateTransaction(buy.id, buyInput(account.id, { quantity: 5 }));
+      expect((await transactionsOf("deposit")).map((item) => item.amount)).toEqual([400]);
+
+      await db.deleteTransaction(buy.id);
+      expect(await cashValue(cash.id)).toBe(100);
+      expect(await transactionsOf("deposit")).toHaveLength(0);
+    });
+
+    it("adds a dividend to cash only when asked and takes it back on delete", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const buy = await db.createTransaction(buyInput(account.id, { ticker: "AAA" }));
+      const [cash] = await cashRows();
+      const dividend = {
+        transactionType: "dividend" as const,
+        positionKey: buy.positionKey,
+        amount: 500,
+        currency: "KRW",
+        fxRateToKrw: 1,
+        transactionDate: "2026-02-01"
+      };
+      const untracked = await db.createTransaction(dividend);
+      expect(untracked.affectsCash).toBe(false);
+      expect(await cashValue(cash.id)).toBe(0);
+
+      const tracked = await db.createTransaction({ ...dividend, creditCash: true });
+      expect(tracked.affectsCash).toBe(true);
+      expect(await cashValue(cash.id)).toBe(500);
+
+      await db.updateTransaction(tracked.id, { ...dividend, amount: 700, creditCash: true });
+      expect(await cashValue(cash.id)).toBe(700);
+      await db.deleteTransaction(tracked.id);
+      expect(await cashValue(cash.id)).toBe(0);
+    });
+
+    it("moves the exchange gain of spent dollars into realized gain and restores it on delete", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const cash = await db.createAsset(
+        assetInput(account.id, { name: "현금", market: "us", currency: "USD", currentValue: 1_000, purchaseFxRateToKrw: 1_300, fxRateToKrw: 1_400 })
+      );
+      const buy = await db.createTransaction(
+        buyInput(account.id, { ...usd, quantity: 12, price: 100, purchaseFxRateToKrw: 1_400, fxRateToKrw: 1_400 })
+      );
+      expect(buy.realizedGainKrw).toBe(100_000);
+      expect((await db.transactionTotalsUntil("2026-12-31")).realizedGainKrw).toBe(100_000);
+
+      await db.deleteTransaction(buy.id);
+      const restored = (await db.listAssets()).find((asset) => asset.id === cash.id);
+      expect(restored).toMatchObject({ currentValue: 1_000, purchaseFxRateToKrw: 1_300 });
+    });
+
+    it("leaves locked deposits alone", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const locked = await db.createAsset(assetInput(account.id, { name: "정기예금", currentValue: 1_000, liquidFrom: "2027-01-01" }));
+      const buy = await db.createTransaction(buyInput(account.id, { quantity: 1, ticker: "AAA" }));
+      await db.createTransaction({
+        transactionType: "sell", positionKey: buy.positionKey, quantity: 1, price: 150, currency: "KRW", fxRateToKrw: 1, transactionDate: "2026-02-01"
+      });
+      const assets = await db.listAssets();
+      expect(assets.find((asset) => asset.id === locked.id)).toMatchObject({ currentValue: 1_000, liquidFrom: "2027-01-01" });
+      expect(assets.find((asset) => asset.name === "현금")?.currentValue).toBe(150);
+    });
+
+    it("does not hide spent sale proceeds when the sale is deleted", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const buy = await db.createTransaction(buyInput(account.id, { ticker: "AAA" }));
+      const sellInput = {
+        transactionType: "sell" as const, positionKey: buy.positionKey, quantity: 10, price: 100, currency: "KRW", fxRateToKrw: 1, transactionDate: "2026-02-01"
+      };
+      const sell = await db.createTransaction(sellInput);
+      await db.createTransaction(buyInput(account.id, { ticker: "BBB", transactionDate: "2026-02-02", externalDeposit: false }));
+
+      await expect(db.deleteTransaction(sell.id)).rejects.toMatchObject({ shortage: 1_000 });
+      await expect(db.updateTransaction(sell.id, { ...sellInput, price: 90 })).rejects.toMatchObject({ shortage: 100 });
+      await db.updateTransaction(sell.id, { ...sellInput, price: 110 });
+      expect((await cashRows())[0].currentValue).toBe(100);
+      await db.deleteTransaction(sell.id, { externalDeposit: true });
+      expect((await cashRows())[0].currentValue).toBe(0);
+    });
+
+    it("keeps the buy and cash in step when an asset is edited or deleted", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 1_000 }));
+      await db.createTransaction(buyInput(account.id, { ticker: "AAA" }));
+      const asset = (await db.listAssets()).find((item) => item.type === "stock")!;
+
+      await db.updateAsset({ ...asset, quantity: 5 });
+      expect(await cashValue(cash.id)).toBe(500);
+      expect((await transactionsOf("buy"))[0]).toMatchObject({ quantity: 5, amount: 500 });
+      expect(await db.listAssetQuantityHistory([asset.id])).toEqual([{ assetId: asset.id, date: "2026-01-01", quantity: 5 }]);
+      await expect(db.updateAsset({ ...asset, quantity: 20 })).rejects.toMatchObject({ shortage: 1_000 });
+
+      const sell = await db.createTransaction({
+        transactionType: "sell", assetId: asset.id, quantity: 1, price: 100, currency: "KRW", fxRateToKrw: 1, transactionDate: "2026-02-01"
+      });
+      await expect(db.updateAsset({ ...asset, quantity: 3 })).rejects.toThrow("매도 이력");
+      await expect(db.deleteAsset(asset.id)).rejects.toThrow("매도/배당 이력");
+      await db.deleteTransaction(sell.id);
+
+      expect(await db.deleteAsset(asset.id)).toBe(true);
+      expect(await cashValue(cash.id)).toBe(1_000);
+      expect(await transactionsOf("buy")).toHaveLength(0);
+    });
+
+    it("does not charge cash when editing a buy that never used it", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const asset = await db.createAsset(assetInput(account.id, { type: "stock", quantity: 1, averageCost: 100, currentValue: 100 }));
+      await db.pool.query(
+        `INSERT INTO asset_transactions (id, asset_id, account_id, transaction_type, transaction_date, quantity, price, amount)
+         VALUES ('legacy', $1, $2, 'buy', '2026-01-01', 1, 100, 100)`,
+        [asset.id, account.id]
+      );
+      await db.updateAsset({ ...asset, quantity: 2 });
+      expect(await cashRows()).toHaveLength(0);
+      expect((await transactionsOf("buy"))[0]).toMatchObject({ quantity: 2, amount: 200 });
+
+      await db.updateTransaction("legacy", buyInput(account.id, { quantity: 3, externalDeposit: false }));
+      expect(await cashRows()).toHaveLength(0);
+      expect((await transactionsOf("buy"))[0]).toMatchObject({ id: "legacy", quantity: 3 });
+    });
+
+    it("records manual balance changes so the previous balance stays visible", async () => {
+      const account = await db.createAccount({ name: "Brokerage", cashKrw: 1_000 });
+      await db.updateAccount(account.id, { name: "Brokerage", cashKrw: 400 });
+      const cash = (await db.listAssets())[0];
+      await db.updateAsset({ ...cash, currentValue: 650 });
+      expect((await transactionsOf("deposit")).map((item) => item.amount).sort((a, b) => a! - b!)).toEqual([-600, 250, 1_000]);
+      expect(await cashValue(cash.id)).toBe(650);
+    });
+  });
+
+  it("archives only accounts without holdings and keeps their trades", async () => {
+    const account = await db.createAccount({ name: "Brokerage" });
+    const buy = await db.createTransaction(buyInput(account.id, { ticker: "AAA" }));
+    await expect(db.setAccountArchived(account.id, true)).rejects.toThrow("보관할 수 없습니다");
+
+    await db.createTransaction({
+      transactionType: "sell", positionKey: buy.positionKey, quantity: 10, price: 120, currency: "KRW", fxRateToKrw: 1, transactionDate: "2026-02-01"
+    });
+    await expect(db.setAccountArchived(account.id, true)).rejects.toThrow("보관할 수 없습니다");
+    await db.updateAccount(account.id, { name: "Brokerage", cashKrw: 0 });
+
+    expect((await db.setAccountArchived(account.id, true))?.archivedAt).not.toBeNull();
+    expect((await db.transactionTotalsUntil("2026-12-31")).realizedGainKrw).toBe(200);
+    expect((await db.setAccountArchived(account.id, false))?.archivedAt).toBeNull();
+  });
+
   it("creates, updates, lists, and deletes simulation incomes", async () => {
     const created = await db.createSimulationIncome({
       type: "monthly",
@@ -373,10 +871,13 @@ describe("history and price persistence", () => {
     const account = await db.createAccount({ name: "Brokerage" });
     await db.createAsset(assetInput(account.id, { name: "Cash", valuationDate: "2026-01-01", currentValue: 1000 }));
     const assets = await db.listAssets();
+    const summary = summarizeByDate(assets, "2026-01-01");
     const payload = {
       accounts: await db.listAccounts(),
-      summary: summarizeByDate(assets, "2026-01-01"),
-      positions: await db.listPositions("2026-01-01"),
+      summary,
+      positions: db.aggregatePositions(summary.assets),
+      currentAssets: summary.assets,
+      currentPositions: db.aggregatePositions(summary.assets),
       history: [],
       transactions: await db.listTransactions()
     };
@@ -387,34 +888,13 @@ describe("history and price persistence", () => {
     expect(snapshot?.targetDate).toBe("2026-01-01");
     expect(snapshot?.payload.summary.totalValueKrw).toBe(1000);
     expect(snapshot?.payload.accounts[0].name).toBe("Brokerage");
+
+    await db.expireDashboardSnapshots();
+    const expired = await db.getDashboardSnapshot("2026-01-01");
+    expect(new Date(expired!.syncedAt).getTime()).toBe(0);
   });
 
-  it("does not return partial stored history as a full portfolio point", async () => {
-    const account = await db.createAccount({ name: "Brokerage" });
-    const first = await db.createAsset(assetInput(account.id, { name: "First", valuationDate: "2026-01-01", currentValue: 1000 }));
-    const second = await db.createAsset(assetInput(account.id, { name: "Second", valuationDate: "2026-02-01", currentValue: 2000 }));
-
-    const history = await db.listStoredHistory("2026-01-01", "2026-01-01", [first.id, second.id]);
-
-    expect(history).toHaveLength(0);
-  });
-
-  it("returns stored history only when every portfolio asset has a snapshot for that date", async () => {
-    const account = await db.createAccount({ name: "Brokerage" });
-    const first = await db.createAsset(assetInput(account.id, { name: "First", valuationDate: "2026-01-01", currentValue: 1000 }));
-    const second = await db.createAsset(assetInput(account.id, { name: "Second", valuationDate: "2026-01-01", currentValue: 2000 }));
-
-    const history = await db.listStoredHistory("2026-01-01", "2026-01-01", [first.id, second.id]);
-
-    expect(history).toHaveLength(1);
-    expect(history[0]).toMatchObject({
-      date: "2026-01-01",
-      totalValueKrw: 3000,
-      totalCostKrw: 3000
-    });
-  });
-
-  it("keeps projected portfolio value when a buy date has only a partial stored snapshot", async () => {
+  it("keeps the full portfolio value on a date when another asset is bought", async () => {
     const account = await db.createAccount({ name: "Brokerage" });
     await db.createAsset(assetInput(account.id, {
       name: "전세금",
@@ -458,11 +938,8 @@ describe("history and price persistence", () => {
 
     const assets = await db.listAssets();
     const projection = buildProjectionHistory(assets, "2026-05-30", 30);
-    const stored = await db.listStoredHistory("2026-05-01", "2026-05-30", assets.map((asset) => asset.id));
-    const merged = mergeHistoryPoints(projection, stored);
-    const point = merged.find((item) => item.date === "2026-05-22");
+    const point = projection.find((item) => item.date === "2026-05-22");
 
-    expect(stored.find((item) => item.date === "2026-05-22")).toBeUndefined();
     expect(point?.totalValueKrw).toBeGreaterThan(110_000_000);
     expect(point?.totalValueKrw).not.toBe(111_400);
   });
@@ -545,6 +1022,7 @@ function buyInput(
     purchaseFxRateToKrw: 1,
     fxRateToKrw: 1,
     transactionDate: "2026-01-01",
+    externalDeposit: true,
     ...overrides
   };
 }
@@ -569,6 +1047,33 @@ function assetInput(
     liquidFrom: "2026-01-01",
     ...overrides
   };
+}
+
+async function cashRows() {
+  return (
+    await db.pool.query<{ id: string; accountId: string; name: string; market: string; currency: string; currentValue: number | null }>(
+      `SELECT
+         id,
+         account_id AS "accountId",
+         name,
+         market,
+         currency,
+         current_value::float AS "currentValue"
+       FROM asset_items
+       WHERE type = 'cash'
+       ORDER BY created_at ASC`
+    )
+  ).rows;
+}
+
+async function cashValue(assetId: string) {
+  const result = await db.pool.query<{ currentValue: number | null }>(
+    `SELECT current_value::float AS "currentValue"
+     FROM asset_items
+     WHERE id = $1`,
+    [assetId]
+  );
+  return result.rows[0]?.currentValue ?? null;
 }
 
 function loadDatabaseUrl() {

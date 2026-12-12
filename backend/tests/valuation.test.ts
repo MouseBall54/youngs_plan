@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateAssetValueKrw, mergeHistoryPoints, summarizeByDate } from "../src/valuation.js";
+import { estimateAssetValueKrw, summarizeByDate } from "../src/valuation.js";
 import type { AssetWithAccount } from "../src/types.js";
 
 const baseAsset: AssetWithAccount = {
@@ -204,43 +204,21 @@ describe("valuation", () => {
     expect(summary.assets[0].liquidityBlockReason).toBe("asset");
   });
 
-  it("uses stored valuation snapshots without dropping projected income", () => {
-    const [point] = mergeHistoryPoints(
-      [
-        {
-          date: "2026-05-29",
-          totalValueKrw: 200_000,
-          liquidValueKrw: 200_000,
-          lockedValueKrw: 0,
-          totalCostKrw: 100_000,
-          gainKrw: 130_000,
-          gainRate: 100,
-          realizedGainKrw: 20_000,
-          dividendIncomeKrw: 10_000,
-          totalIncomeKrw: 130_000
-        }
-      ],
-      [
-        {
-          date: "2026-05-29",
-          totalValueKrw: 250_000,
-          liquidValueKrw: 150_000,
-          lockedValueKrw: 100_000,
-          totalCostKrw: 100_000,
-          gainKrw: 150_000,
-          gainRate: 150,
-          realizedGainKrw: 0,
-          dividendIncomeKrw: 0,
-          totalIncomeKrw: 150_000
-        }
-      ]
-    );
-
-    expect(point.totalValueKrw).toBe(250_000);
-    expect(point.liquidValueKrw).toBe(150_000);
-    expect(point.realizedGainKrw).toBe(20_000);
-    expect(point.dividendIncomeKrw).toBe(10_000);
-    expect(point.gainKrw).toBe(180_000);
-    expect(point.totalIncomeKrw).toBe(180_000);
+  it("uses past prices before today and the asset's own values from today on", () => {
+    const price = (priceDate: string, closePrice: number) => ({
+      market: baseAsset.market, ticker: baseAsset.ticker!, priceDate, closePrice, currency: "USD", source: "yahoo" as const, createdAt: "", updatedAt: ""
+    });
+    const data = {
+      prices: [price("2026-06-01", 50), price("2026-06-03", 70)],
+      quantities: [{ assetId: baseAsset.id, date: "2026-05-29", quantity: 20 }],
+      currentFrom: "2026-06-04"
+    };
+    const native = (date: string) => {
+      const [asset] = summarizeByDate([{ ...baseAsset, currentValue: 90 }], date, {}, data).assets;
+      return (asset.currentValue ?? 0) * (asset.quantity ?? 0);
+    };
+    expect(native("2026-06-02")).toBe(50 * 20);
+    expect(native("2026-06-03")).toBe(70 * 20);
+    expect(native("2026-06-04")).toBe(90 * 10);
   });
 });

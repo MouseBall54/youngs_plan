@@ -6,7 +6,6 @@ import type {
   DashboardData,
   FxRateResponse,
   HistoryResponse,
-  PriceHistoryRefreshResponse,
   PriceRefreshResponse,
   SimulationIncome,
   SimulationIncomeInput,
@@ -19,6 +18,8 @@ const apiBase =
   configuredApiBase && configuredApiBase !== "auto"
     ? configuredApiBase
     : `${window.location.protocol}//${window.location.hostname}:4000`;
+
+export class CashShortageError extends Error {}
 
 export async function fetchAccounts(): Promise<Account[]> {
   return request("/api/accounts");
@@ -35,9 +36,13 @@ export async function fetchDashboardSnapshot(date: string): Promise<DashboardDat
 export async function createAccount(input: {
   name: string;
   institution?: string;
+  iconKey?: string | null;
   liquidityRestricted?: boolean;
   liquidityUnlockDate?: string | null;
   liquidityRestrictionReason?: string | null;
+  cashKrw?: number | null;
+  cashUsd?: number | null;
+  cashUsdFxRateToKrw?: number | null;
 }): Promise<Account> {
   return request("/api/accounts", {
     method: "POST",
@@ -48,13 +53,24 @@ export async function createAccount(input: {
 export async function updateAccount(id: string, input: {
   name: string;
   institution?: string;
+  iconKey?: string | null;
   liquidityRestricted?: boolean;
   liquidityUnlockDate?: string | null;
   liquidityRestrictionReason?: string | null;
+  cashKrw?: number | null;
+  cashUsd?: number | null;
+  cashUsdFxRateToKrw?: number | null;
 }): Promise<Account> {
   return request(`/api/accounts/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: JSON.stringify(input)
+  });
+}
+
+export async function setAccountArchived(id: string, archived: boolean): Promise<Account> {
+  return request(`/api/accounts/${encodeURIComponent(id)}/archive`, {
+    method: "PUT",
+    body: JSON.stringify({ archived })
   });
 }
 
@@ -114,8 +130,8 @@ export async function updateTransaction(id: string, input: Record<string, unknow
   });
 }
 
-export async function deleteTransaction(id: string): Promise<void> {
-  await request(`/api/transactions/${encodeURIComponent(id)}`, {
+export async function deleteTransaction(id: string, externalDeposit = false): Promise<void> {
+  await request(`/api/transactions/${encodeURIComponent(id)}${externalDeposit ? "?externalDeposit=true" : ""}`, {
     method: "DELETE"
   });
 }
@@ -150,13 +166,6 @@ export async function refreshPrices(): Promise<PriceRefreshResponse> {
   });
 }
 
-export async function refreshPriceHistory(startDate: string, endDate: string): Promise<PriceHistoryRefreshResponse> {
-  return request("/api/prices/history/refresh", {
-    method: "POST",
-    body: JSON.stringify({ startDate, endDate })
-  });
-}
-
 export async function searchTickers(query: string, market: AssetMarket): Promise<TickerSearchResponse> {
   return request(`/api/tickers/search?q=${encodeURIComponent(query)}&market=${encodeURIComponent(market)}`);
 }
@@ -175,11 +184,14 @@ async function request(path: string, options: RequestInit = {}) {
       ...options.headers
     },
     ...options
+  }).catch(() => {
+    throw new Error("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
   });
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.message ?? "Request failed");
+    if (body.code === "cash_shortage") throw new CashShortageError(body.message);
+    throw new Error(body.message ?? "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
   }
 
   if (response.status === 204) {

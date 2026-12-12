@@ -6,10 +6,12 @@ import type {
   AssetMarket,
   AssetPriceHistory,
   AssetPosition,
+  AssetTransactionLot,
   AssetQuantityHistory,
   AssetTransaction,
   AssetValuation,
   AssetWithAccount,
+  CashValueHistory,
   DashboardSnapshotPayload,
   FxRateHistory,
   HistoryPoint,
@@ -19,6 +21,7 @@ import type {
   SimulationIncomeType,
   TransactionType
 } from "./types.js";
+import { koreanDateString } from "./date.js";
 import { estimateAssetCostKrw, estimateAssetValueKrw, valueAssetsForDate } from "./valuation.js";
 
 const { Pool } = pg;
@@ -27,13 +30,42 @@ export const pool = new Pool({
   connectionString: process.env.DATABASE_URL
 });
 
+export class CashShortageError extends Error {
+  constructor(
+    readonly shortage: number,
+    readonly currency: string
+  ) {
+    super(`계좌 현금이 ${shortage.toLocaleString("ko-KR", { maximumFractionDigits: 2 })} ${currency} 부족합니다.`);
+  }
+}
+
+/** externalDeposit: cover missing account cash by recording money that came from outside the account. */
+type CashOptions = { externalDeposit?: boolean };
+
+async function withTransaction<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await run(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 const accountColumns = `
   id,
   name,
   institution,
+  icon_key AS "iconKey",
   liquidity_restricted AS "liquidityRestricted",
   liquidity_unlock_date::text AS "liquidityUnlockDate",
   liquidity_restriction_reason AS "liquidityRestrictionReason",
+  archived_at AS "archivedAt",
   created_at AS "createdAt"
 `;
 const assetColumns = `
@@ -125,62 +157,104 @@ const simulationIncomeColumns = `
   si.updated_at AS "updatedAt"
 `;
 
+type AccountMutationInput = {
+  name: string;
+  institution?: string | null;
+  iconKey?: string | null;
+  liquidityRestricted?: boolean;
+  liquidityUnlockDate?: string | null;
+  liquidityRestrictionReason?: string | null;
+  cashKrw?: number | null;
+  cashUsd?: number | null;
+  cashUsdFxRateToKrw?: number | null;
+};
+
 export async function listAccounts(): Promise<Account[]> {
   const result = await pool.query<Account>(`SELECT ${accountColumns} FROM asset_accounts ORDER BY created_at DESC`);
   return result.rows;
 }
 
-export async function createAccount(input: {
-  name: string;
-  institution?: string | null;
-  liquidityRestricted?: boolean;
-  liquidityUnlockDate?: string | null;
-  liquidityRestrictionReason?: string | null;
-}): Promise<Account> {
+export async function createAccount(input: AccountMutationInput): Promise<Account> {
+  const client = await pool.connect();
   const id = randomUUID();
-  const result = await pool.query<Account>(
-    `INSERT INTO asset_accounts (id, name, institution, liquidity_restricted, liquidity_unlock_date, liquidity_restriction_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING ${accountColumns}`,
-    [
-      id,
-      input.name,
-      input.institution ?? null,
-      input.liquidityRestricted ?? false,
-      input.liquidityRestricted ? input.liquidityUnlockDate ?? null : null,
-      input.liquidityRestricted ? input.liquidityRestrictionReason ?? null : null
-    ]
-  );
-  return result.rows[0];
+  try {
+    await client.query("BEGIN");
+    const result = await client.query<Account>(
+      `INSERT INTO asset_accounts (id, name, institution, icon_key, liquidity_restricted, liquidity_unlock_date, liquidity_restriction_reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING ${accountColumns}`,
+      [
+        id,
+        input.name,
+        input.institution ?? null,
+        input.iconKey?.trim() || "bank",
+        input.liquidityRestricted ?? false,
+        input.liquidityRestricted ? input.liquidityUnlockDate ?? null : null,
+        input.liquidityRestricted ? input.liquidityRestrictionReason ?? null : null
+      ]
+    );
+    const account = result.rows[0];
+    await setAccountCashBalancesWithClient(client, account.id, input);
+    await client.query("COMMIT");
+    return account;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export async function updateAccount(
-  id: string,
-  input: {
-    name: string;
-    institution?: string | null;
-    liquidityRestricted?: boolean;
-    liquidityUnlockDate?: string | null;
-    liquidityRestrictionReason?: string | null;
+export async function updateAccount(id: string, input: AccountMutationInput): Promise<Account | null> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query<Account>(
+      `UPDATE asset_accounts
+       SET name = $2,
+           institution = $3,
+           icon_key = $4,
+           liquidity_restricted = $5,
+           liquidity_unlock_date = $6,
+           liquidity_restriction_reason = $7
+       WHERE id = $1
+       RETURNING ${accountColumns}`,
+      [
+        id,
+        input.name,
+        input.institution ?? null,
+        input.iconKey?.trim() || "bank",
+        input.liquidityRestricted ?? false,
+        input.liquidityRestricted ? input.liquidityUnlockDate ?? null : null,
+        input.liquidityRestricted ? input.liquidityRestrictionReason ?? null : null
+      ]
+    );
+    const account = result.rows[0] ?? null;
+    if (account) {
+      await setAccountCashBalancesWithClient(client, account.id, input);
+    }
+    await client.query("COMMIT");
+    return account;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
   }
-): Promise<Account | null> {
+}
+
+/** Archived accounts leave the pickers but keep their trades and realized gains. */
+export async function setAccountArchived(id: string, archived: boolean): Promise<Account | null> {
+  if (archived) {
+    const held = await pool.query(
+      "SELECT 1 FROM asset_items WHERE account_id = $1 AND COALESCE(quantity, current_value, 0) > 0 LIMIT 1",
+      [id]
+    );
+    if ((held.rowCount ?? 0) > 0) throw new Error("보유 자산이나 현금이 남아 있는 계좌는 보관할 수 없습니다.");
+  }
   const result = await pool.query<Account>(
-    `UPDATE asset_accounts
-     SET name = $2,
-         institution = $3,
-         liquidity_restricted = $4,
-         liquidity_unlock_date = $5,
-         liquidity_restriction_reason = $6
-     WHERE id = $1
-     RETURNING ${accountColumns}`,
-    [
-      id,
-      input.name,
-      input.institution ?? null,
-      input.liquidityRestricted ?? false,
-      input.liquidityRestricted ? input.liquidityUnlockDate ?? null : null,
-      input.liquidityRestricted ? input.liquidityRestrictionReason ?? null : null
-    ]
+    `UPDATE asset_accounts SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1 RETURNING ${accountColumns}`,
+    [id, archived]
   );
   return result.rows[0] ?? null;
 }
@@ -216,11 +290,6 @@ export async function listAssetsForHistory(endDate: string): Promise<AssetWithAc
   return result.rows;
 }
 
-export async function listPositions(targetDate: string): Promise<AssetPosition[]> {
-  const assets = await listAssets();
-  return aggregatePositions(valueAssetsForDate(assets, targetDate));
-}
-
 async function getAssetById(client: pg.Pool | pg.PoolClient, id: string): Promise<AssetWithAccount | null> {
   const result = await client.query<AssetWithAccount>(
     `SELECT ${assetColumns}
@@ -230,6 +299,23 @@ async function getAssetById(client: pg.Pool | pg.PoolClient, id: string): Promis
     [id]
   );
   return result.rows[0] ?? null;
+}
+
+function assertAssetAmounts(input: {
+  type: string;
+  quantity?: number | null;
+  averageCost?: number | null;
+  currentValue?: number | null;
+}): void {
+  const hasQuantity = input.quantity != null;
+  const hasPrice = input.averageCost != null;
+  const requiresLot = input.type === "stock" || input.type === "dividend";
+  if (hasQuantity !== hasPrice || (requiresLot && !hasQuantity)) {
+    throw new Error("수량과 단가를 모두 숫자로 입력해 주세요.");
+  }
+  if (!hasQuantity && input.currentValue == null) {
+    throw new Error("수량과 단가 또는 평가액을 입력해 주세요.");
+  }
 }
 
 export async function createAsset(input: {
@@ -253,6 +339,7 @@ export async function createAsset(input: {
   autoConvertOnMaturity?: boolean | null;
   notes?: string | null;
 }): Promise<AssetWithAccount> {
+  assertAssetAmounts(input);
   const id = randomUUID();
   const result = await pool.query<AssetWithAccount>(
     `WITH inserted AS (
@@ -329,6 +416,7 @@ async function createAssetWithClient(
   client: pg.PoolClient,
   input: Parameters<typeof createAsset>[0]
 ): Promise<AssetWithAccount> {
+  assertAssetAmounts(input);
   const id = randomUUID();
   const result = await client.query<AssetWithAccount>(
     `WITH inserted AS (
@@ -422,8 +510,30 @@ export async function updateAsset(input: {
   maturityFxRateToKrw?: number | null;
   autoConvertOnMaturity?: boolean | null;
   notes?: string | null;
-}): Promise<AssetWithAccount | null> {
-  const result = await pool.query<AssetWithAccount>(
+}, options: CashOptions = {}): Promise<AssetWithAccount | null> {
+  assertAssetAmounts(input);
+  return withTransaction(async (client) => {
+    await client.query("SELECT id FROM asset_items WHERE id = $1 FOR UPDATE", [input.id]);
+    const before = await getAssetById(client, input.id);
+    if (!before) return null;
+    const asset = await updateAssetRowWithClient(client, input);
+    if (!asset) return null;
+    if (before.type === "cash" && asset.type === "cash" && before.currency === asset.currency) {
+      const difference = (asset.currentValue ?? 0) - (before.currentValue ?? 0);
+      if (Math.abs(difference) >= cashEpsilon) await recordCashAdjustmentWithClient(client, asset, difference, koreanDateString());
+    } else {
+      await syncBuyTransactionWithClient(client, before, asset, options);
+    }
+    await saveAssetSnapshotWithClient(client, asset);
+    return asset;
+  });
+}
+
+async function updateAssetRowWithClient(
+  client: pg.PoolClient,
+  input: Parameters<typeof updateAsset>[0]
+): Promise<AssetWithAccount | null> {
+  const result = await client.query<AssetWithAccount>(
     `WITH updated AS (
        UPDATE asset_items
        SET account_id = $2,
@@ -507,16 +617,81 @@ export async function updateAsset(input: {
       input.notes ?? null
     ]
   );
-  const asset = result.rows[0] ?? null;
-  if (asset) {
-    await saveAssetSnapshot(asset);
-  }
-  return asset;
+  return result.rows[0] ?? null;
 }
 
+async function syncBuyTransactionWithClient(
+  client: pg.PoolClient,
+  before: AssetWithAccount,
+  asset: AssetWithAccount,
+  options: CashOptions
+): Promise<void> {
+  await client.query("UPDATE asset_transactions SET position_key = $2 WHERE asset_id = $1", [asset.id, assetPositionKey(asset)]);
+
+  const changesPurchase =
+    before.quantity !== asset.quantity ||
+    before.averageCost !== asset.averageCost ||
+    before.purchaseFxRateToKrw !== asset.purchaseFxRateToKrw ||
+    before.valuationDate !== asset.valuationDate ||
+    before.currency !== asset.currency ||
+    before.accountId !== asset.accountId;
+  if (!changesPurchase) return;
+
+  const sold = await client.query("SELECT 1 FROM asset_transaction_lots WHERE asset_id = $1 LIMIT 1", [asset.id]);
+  if ((sold.rowCount ?? 0) > 0) {
+    throw new Error("매도 이력이 있는 매수는 수량, 단가, 매수일, 환율을 바꿀 수 없습니다. 먼저 매도 거래를 삭제해 주세요.");
+  }
+
+  const buyResult = await client.query<{ id: string; amount: number | null }>(
+    `SELECT id, amount::float AS "amount" FROM asset_transactions
+     WHERE asset_id = $1 AND transaction_type = 'buy' ORDER BY created_at ASC LIMIT 1 FOR UPDATE`,
+    [asset.id]
+  );
+  const buy = buyResult.rows[0];
+  if (!buy) return;
+
+  const wasPaidFromCash = await restoreBuyCashWithClient(client, buy.id);
+  const amount = asset.quantity !== null && asset.averageCost !== null ? asset.quantity * asset.averageCost : buy.amount;
+  const updated = await client.query<AssetTransaction>(
+    `WITH i AS (
+       UPDATE asset_transactions
+       SET account_id = $2, transaction_date = $3, quantity = $4, price = $5, amount = $6, currency = $7,
+           fx_rate_to_krw = $8, realized_gain_krw = 0
+       WHERE id = $1
+       RETURNING *
+     )
+     SELECT ${transactionColumns.replaceAll("t.", "i.")}
+     FROM i
+     JOIN asset_accounts ac ON ac.id = i.account_id
+     LEFT JOIN asset_items ai ON ai.id = i.asset_id`,
+    [
+      buy.id,
+      asset.accountId,
+      asset.valuationDate,
+      asset.quantity,
+      asset.averageCost,
+      amount,
+      asset.currency,
+      asset.purchaseFxRateToKrw
+    ]
+  );
+  // Buys entered before cash tracking never touched the balance, so leave cash alone for them.
+  if (wasPaidFromCash) await deductAccountCashForBuyWithClient(client, updated.rows[0], asset, options);
+}
+
+
 export async function deleteAsset(id: string): Promise<boolean> {
-  const result = await pool.query("DELETE FROM asset_items WHERE id = $1", [id]);
-  return (result.rowCount ?? 0) > 0;
+  return withTransaction(async (client) => {
+    const buyResult = await client.query<{ id: string }>(
+      "SELECT id FROM asset_transactions WHERE asset_id = $1 AND transaction_type = 'buy' ORDER BY created_at ASC LIMIT 1",
+      [id]
+    );
+    await client.query("DELETE FROM asset_transactions WHERE asset_id = $1 AND transaction_type = 'deposit'", [id]);
+    if (buyResult.rows[0]) return deleteTransactionWithClient(client, buyResult.rows[0].id);
+
+    const result = await client.query("DELETE FROM asset_items WHERE id = $1", [id]);
+    return (result.rowCount ?? 0) > 0;
+  });
 }
 
 export async function listTickerAssets(): Promise<AssetWithAccount[]> {
@@ -550,53 +725,58 @@ export async function listAssetQuantityHistory(assetIds: string[]): Promise<Asse
     return [];
   }
 
-  const initialResult = await pool.query<AssetQuantityHistory>(
-    `SELECT
-       a.id AS "assetId",
-       a.valuation_date::text AS "date",
-       COALESCE(t.quantity, a.quantity)::float AS "quantity"
-     FROM asset_items a
-     LEFT JOIN asset_transactions t ON t.asset_id = a.id AND t.transaction_type = 'buy'
-     WHERE a.id = ANY($1::text[])
-       AND COALESCE(t.quantity, a.quantity) IS NOT NULL`,
+  const result = await pool.query<AssetQuantityHistory>(
+    `WITH sold AS (
+       SELECT l.asset_id, t.transaction_date AS date, SUM(l.quantity) AS quantity
+       FROM asset_transaction_lots l
+       JOIN asset_transactions t ON t.id = l.transaction_id
+       WHERE l.asset_id = ANY($1::text[])
+       GROUP BY l.asset_id, t.transaction_date
+     ), days AS (
+       SELECT id AS asset_id, valuation_date AS date FROM asset_items WHERE id = ANY($1::text[])
+       UNION
+       SELECT asset_id, date FROM sold
+     )
+     SELECT d.asset_id AS "assetId", d.date::text AS "date",
+       (a.quantity + COALESCE((SELECT SUM(s.quantity) FROM sold s WHERE s.asset_id = d.asset_id AND s.date > d.date), 0))::float
+         AS "quantity"
+     FROM days d
+     JOIN asset_items a ON a.id = d.asset_id
+     WHERE a.quantity IS NOT NULL
+     ORDER BY d.date ASC`,
     [assetIds]
   );
-  const deductionResult = await pool.query<{
-    assetId: string;
-    date: string;
-    quantity: number;
-  }>(
-    `SELECT
-       l.asset_id AS "assetId",
-       t.transaction_date::text AS "date",
-       COALESCE(SUM(l.quantity), 0)::float AS "quantity"
-     FROM asset_transaction_lots l
-     JOIN asset_transactions t ON t.id = l.transaction_id
-     WHERE l.asset_id = ANY($1::text[])
-       AND t.transaction_type IN ('sell', 'maturity')
-     GROUP BY l.asset_id, t.transaction_date
-     ORDER BY t.transaction_date ASC`,
+  return result.rows;
+}
+
+/** Past cash balances: today's balance with every later cash movement taken back out. */
+export async function listCashValueHistory(assetIds: string[]): Promise<CashValueHistory[]> {
+  const result = await pool.query<CashValueHistory>(
+    `WITH events AS (
+       SELECT l.asset_id, t.transaction_date AS date,
+         CASE WHEN t.transaction_type = 'buy' THEN -l.amount ELSE l.amount END AS amount
+       FROM asset_transaction_cash_links l
+       JOIN asset_transactions t ON t.id = l.transaction_id
+       WHERE l.asset_id = ANY($1::text[])
+       UNION ALL
+       SELECT t.asset_id, t.transaction_date, t.amount
+       FROM asset_transactions t
+       WHERE t.asset_id = ANY($1::text[]) AND t.transaction_type = 'buy'
+     ), days AS (
+       SELECT id AS asset_id, valuation_date AS date FROM asset_items WHERE id = ANY($1::text[])
+       UNION
+       SELECT asset_id, date FROM events
+     )
+     SELECT d.asset_id AS "assetId", d.date::text AS "date",
+       GREATEST(0, COALESCE(a.current_value, 0)
+         - COALESCE((SELECT SUM(e.amount) FROM events e WHERE e.asset_id = d.asset_id AND e.date > d.date), 0))::float AS "value"
+     FROM days d
+     JOIN asset_items a ON a.id = d.asset_id
+     WHERE a.type = 'cash'
+     ORDER BY d.date ASC`,
     [assetIds]
   );
-  const events = new Map<string, AssetQuantityHistory[]>();
-
-  for (const initial of initialResult.rows) {
-    events.set(initial.assetId, [{ ...initial }]);
-  }
-
-  for (const deduction of deductionResult.rows) {
-    const assetEvents = events.get(deduction.assetId);
-    if (!assetEvents?.length) continue;
-
-    const previousQuantity = assetEvents.at(-1)?.quantity ?? 0;
-    assetEvents.push({
-      assetId: deduction.assetId,
-      date: deduction.date,
-      quantity: Math.max(0, previousQuantity - deduction.quantity)
-    });
-  }
-
-  return [...events.values()].flat().sort((a, b) => a.date.localeCompare(b.date));
+  return result.rows;
 }
 
 export async function upsertAssetPriceHistory(input: {
@@ -658,6 +838,24 @@ export async function upsertFxRateHistory(input: {
     [input.baseCurrency, input.quoteCurrency, input.rateDate, input.rate, input.source ?? "manual"]
   );
   return result.rows[0];
+}
+
+export async function getLatestFxRateOnOrBefore(
+  baseCurrency: string,
+  quoteCurrency: string,
+  onOrBefore: string
+): Promise<FxRateHistory | null> {
+  const result = await pool.query<FxRateHistory>(
+    `SELECT ${fxRateHistoryColumns}
+     FROM fx_rate_history
+     WHERE base_currency = upper(trim($1))
+       AND quote_currency = upper(trim($2))
+       AND rate_date <= $3
+     ORDER BY rate_date DESC
+     LIMIT 1`,
+    [baseCurrency, quoteCurrency, onOrBefore]
+  );
+  return result.rows[0] ?? null;
 }
 
 export async function listFxRateHistory(
@@ -869,6 +1067,11 @@ export async function saveDashboardSnapshot(
   return result.rows[0];
 }
 
+/** Saved screens are kept but no longer served until they are rebuilt from the new data. */
+export async function expireDashboardSnapshots(): Promise<void> {
+  await pool.query("UPDATE dashboard_snapshots SET synced_at = 'epoch' WHERE synced_at <> 'epoch'");
+}
+
 export async function getDashboardSnapshot(
   targetDate: string
 ): Promise<{ targetDate: string; payload: DashboardSnapshotPayload; syncedAt: string } | null> {
@@ -921,7 +1124,7 @@ export async function listTransactions(): Promise<AssetTransaction[]> {
      LEFT JOIN asset_items ai ON ai.id = t.asset_id
      ORDER BY t.transaction_date DESC, t.created_at DESC`
   );
-  return result.rows;
+  return attachTransactionLots(pool, result.rows);
 }
 
 export async function transactionTotalsUntil(targetDate: string): Promise<{
@@ -980,25 +1183,16 @@ export async function createTransaction(input: {
   maturityFxRateToKrw?: number | null;
   autoConvertOnMaturity?: boolean | null;
   notes?: string | null;
-}): Promise<AssetTransaction> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const transaction = await createTransactionWithClient(client, input);
-    await client.query("COMMIT");
-    return transaction;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  creditCash?: boolean;
+} & CashOptions): Promise<AssetTransaction> {
+  return withTransaction((client) => createTransactionWithClient(client, input));
 }
 
 async function createTransactionWithClient(
   client: pg.PoolClient,
   input: Parameters<typeof createTransaction>[0],
-  transactionId?: string
+  transactionId?: string,
+  movesCash = true
 ): Promise<AssetTransaction> {
   let transaction: AssetTransaction;
 
@@ -1006,6 +1200,7 @@ async function createTransactionWithClient(
     if (!input.accountId || !input.type || !input.name || !input.market) {
       throw new Error("매수 거래에는 계좌, 자산 분류, 자산명, 시장 정보가 필요합니다.");
     }
+    const transactionCurrency = cashCurrencyForMarketCurrency(input.market, input.currency);
 
     const asset = await createAssetWithClient(client, {
       accountId: input.accountId,
@@ -1013,7 +1208,7 @@ async function createTransactionWithClient(
       name: input.name,
       market: input.market,
       ticker: input.ticker,
-      currency: input.currency,
+      currency: transactionCurrency,
       quantity: input.quantity ?? null,
       averageCost: input.price ?? null,
       currentValue: input.currentValue ?? input.price ?? input.amount ?? null,
@@ -1023,7 +1218,7 @@ async function createTransactionWithClient(
       liquidFrom: input.liquidFrom ?? input.transactionDate,
       maturityDate: input.maturityDate ?? null,
       maturityAmount: input.maturityAmount ?? null,
-      maturityCurrency: input.maturityCurrency ?? input.currency,
+      maturityCurrency: input.maturityCurrency ?? transactionCurrency,
       maturityFxRateToKrw: input.maturityFxRateToKrw ?? input.fxRateToKrw ?? 1,
       autoConvertOnMaturity: input.autoConvertOnMaturity ?? true,
       notes: input.notes ?? null
@@ -1038,23 +1233,42 @@ async function createTransactionWithClient(
       quantity: input.quantity ?? null,
       price: input.price ?? null,
       amount: input.amount ?? estimateNativeAmount(input.quantity ?? null, input.price ?? input.amount ?? null),
-      currency: input.currency,
+      currency: transactionCurrency,
       fxRateToKrw: input.purchaseFxRateToKrw ?? input.fxRateToKrw ?? 1,
       realizedGainKrw: 0,
       dividendIncomeKrw: 0,
       notes: input.notes ?? null
     });
+    if (input.type !== "cash" && movesCash) {
+      transaction.realizedGainKrw = await deductAccountCashForBuyWithClient(client, transaction, asset, input);
+    }
   } else {
     if (!input.assetId && !input.positionKey) {
       throw new Error("매도/배당 거래에는 보유 자산 선택이 필요합니다.");
     }
 
-    const lots = await resolveTransactionLots(client, {
+    const openLots = await resolveTransactionLots(client, {
       assetId: input.assetId ?? null,
       positionKey: input.positionKey ?? null
     });
-    if (lots.length === 0) throw new Error("선택한 보유 자산을 찾을 수 없습니다.");
-    const position = aggregatePositions(valueAssetsForDate(lots, input.transactionDate))[0];
+    if (openLots.length === 0) throw new Error("선택한 보유 자산을 찾을 수 없습니다.");
+    const lots =
+      input.transactionType === "sell"
+        ? openLots.filter((lot) => lot.valuationDate <= input.transactionDate)
+        : openLots;
+    if (input.transactionType === "sell") {
+      const sellQuantity = input.quantity ?? 0;
+      const openQuantity = sumQuantity(openLots);
+      if (lots.length === 0 || (sellQuantity > sumQuantity(lots) && sellQuantity <= openQuantity)) {
+        throw new Error("매도일까지 매수한 수량보다 많이 매도할 수 없습니다. 매도일을 확인해 주세요.");
+      }
+    }
+    const usdRateOnDate = lots.some((lot) => lot.currency === "USD" || lot.market === "us")
+      ? await getLatestFxRateOnOrBefore("USD", "KRW", input.transactionDate)
+      : null;
+    const position = aggregatePositions(
+      valueAssetsForDate(lots, input.transactionDate, { fxRates: usdRateOnDate ? [usdRateOnDate] : [] })
+    )[0];
     if (!position) throw new Error("선택한 통합 포지션을 계산하지 못했습니다.");
     const representativeAsset = lots[0];
 
@@ -1072,6 +1286,7 @@ async function createTransactionWithClient(
 
       const lotDeductions = await applyFifoSellLots(client, lots, sellQuantity, sellPrice, input.transactionDate, fxRate);
       const realizedGainKrw = lotDeductions.reduce((sum, lot) => sum + lot.realizedGainKrw, 0);
+      const transactionCurrency = cashCurrencyForMarketCurrency(representativeAsset.market, representativeAsset.currency);
       transaction = await insertTransaction(client, {
         id: transactionId,
         assetId: representativeAsset.id,
@@ -1082,13 +1297,26 @@ async function createTransactionWithClient(
         quantity: sellQuantity,
         price: sellPrice,
         amount: sellQuantity * sellPrice,
-        currency: input.currency || representativeAsset.currency,
+        currency: transactionCurrency,
         fxRateToKrw: fxRate,
         realizedGainKrw,
         dividendIncomeKrw: 0,
         notes: input.notes ?? null
       });
       await insertTransactionLots(client, transaction.id, lotDeductions);
+      if (movesCash) {
+        const cashAsset = await addAccountCashWithClient(
+          client,
+          representativeAsset.accountId,
+          cashMarketForCurrency(representativeAsset.market, transaction.currency),
+          transaction.currency,
+          transaction.amount ?? 0,
+          fxRate,
+          input.transactionDate,
+          "매도 대금 자동 반영"
+        );
+        await insertCashLink(client, transaction.id, cashAsset.id, transaction.amount ?? 0);
+      }
     } else {
       const amount = input.amount ?? 0;
       const fxRate = input.fxRateToKrw ?? position.fxRateToKrw;
@@ -1111,25 +1339,31 @@ async function createTransactionWithClient(
         dividendIncomeKrw: Math.round(amount * fxRate),
         notes: input.notes ?? null
       });
+      if (input.creditCash) {
+        const cashAsset = await addAccountCashWithClient(
+          client,
+          representativeAsset.accountId,
+          cashMarketForCurrency(representativeAsset.market, transaction.currency),
+          transaction.currency,
+          amount,
+          fxRate,
+          input.transactionDate,
+          "배당금 자동 반영"
+        );
+        await insertCashLink(client, transaction.id, cashAsset.id, amount);
+      }
     }
   }
 
-  return transaction;
+  return (await attachTransactionLots(client, [transaction]))[0];
 }
 
-export async function deleteTransaction(id: string): Promise<boolean> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+export async function deleteTransaction(id: string, options: CashOptions = {}): Promise<boolean> {
+  return withTransaction(async (client) => {
     const deleted = await deleteTransactionWithClient(client, id);
-    await client.query("COMMIT");
+    await settleCashWithClient(client, koreanDateString(), options);
     return deleted;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 async function deleteTransactionWithClient(client: pg.PoolClient, id: string): Promise<boolean> {
@@ -1160,11 +1394,6 @@ async function deleteTransactionWithClient(client: pg.PoolClient, id: string): P
   const transaction = transactionResult.rows[0];
   if (!transaction) {
     return false;
-  }
-
-  if (transaction.transactionType === "deposit") {
-    const result = await client.query("DELETE FROM asset_transactions WHERE id = $1", [id]);
-    return (result.rowCount ?? 0) > 0;
   }
 
   if (isZeroQuantityTransaction(transaction)) {
@@ -1221,15 +1450,11 @@ async function deleteTransactionWithClient(client: pg.PoolClient, id: string): P
     }
   }
 
-  if (transaction.transactionType === "maturity") {
-    const cashLinks = await client.query<{ assetId: string; amount: number }>(
-      `SELECT asset_id AS "assetId", amount::float AS "amount"
-       FROM asset_transaction_cash_links
-       WHERE transaction_id = $1`,
-      [transaction.id]
-    );
-    for (const link of cashLinks.rows) {
-      await reduceCashMaturityValueWithClient(client, link.assetId, link.amount, transaction.transactionDate);
+  if (transaction.transactionType === "buy") {
+    await restoreBuyCashWithClient(client, transaction.id);
+  } else {
+    for (const link of await listCashLinks(client, transaction.id)) {
+      await changeCashWithClient(client, link.assetId, -link.amount, transaction.transactionDate);
     }
   }
 
@@ -1258,6 +1483,7 @@ async function deleteTransactionWithClient(client: pg.PoolClient, id: string): P
 
   const result = await client.query("DELETE FROM asset_transactions WHERE id = $1", [id]);
   if (transaction.transactionType === "buy" && transaction.assetId) {
+    await client.query("DELETE FROM asset_transactions WHERE asset_id = $1 AND transaction_type = 'deposit'", [transaction.assetId]);
     await client.query("DELETE FROM asset_items WHERE id = $1", [transaction.assetId]);
   }
 
@@ -1311,23 +1537,14 @@ export async function updateTransaction(
   id: string,
   input: Parameters<typeof createTransaction>[0]
 ): Promise<AssetTransaction | null> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const deleted = await deleteTransactionWithClient(client, id);
-    if (!deleted) {
-      await client.query("ROLLBACK");
-      return null;
-    }
-    const transaction = await createTransactionWithClient(client, input, id);
-    await client.query("COMMIT");
+  return withTransaction(async (client) => {
+    // Trades entered before cash tracking never touched the balance, so editing them must not either.
+    const movesCash = (await listCashLinks(client, id)).length > 0;
+    if (!(await deleteTransactionWithClient(client, id))) return null;
+    const transaction = await createTransactionWithClient(client, input, id, movesCash);
+    await settleCashWithClient(client, input.transactionDate, input);
     return transaction;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 export async function processMaturedBonds(targetDate: string): Promise<AssetTransaction[]> {
@@ -1343,7 +1560,9 @@ export async function processMaturedBonds(targetDate: string): Promise<AssetTran
 
       const quantity = bond.quantity ?? 1;
       const maturityCurrency = (bond.maturityCurrency ?? bond.currency).toUpperCase();
-      const maturityFxRate = bond.maturityFxRateToKrw ?? bond.fxRateToKrw ?? 1;
+      const liveMaturityRate =
+        maturityCurrency === "USD" ? await getLatestFxRateOnOrBefore("USD", "KRW", bond.maturityDate) : null;
+      const maturityFxRate = liveMaturityRate?.rate ?? bond.maturityFxRateToKrw ?? bond.fxRateToKrw ?? 1;
       const proceedsKrw = Math.round(maturityAmount * maturityFxRate);
       const costKrw = estimateAssetCostKrw(bond);
       const realizedGainKrw = Math.round(proceedsKrw - costKrw);
@@ -1370,7 +1589,7 @@ export async function processMaturedBonds(targetDate: string): Promise<AssetTran
       });
       await insertTransactionLots(client, transaction.id, [{ assetId: bond.id, quantity, realizedGainKrw }]);
       await insertCashLink(client, transaction.id, cashAsset.id, maturityAmount);
-      transactions.push(transaction);
+      transactions.push((await attachTransactionLots(client, [transaction]))[0]);
     }
 
     await client.query("COMMIT");
@@ -1518,7 +1737,13 @@ async function addMaturityCashWithClient(
   currency: string,
   fxRateToKrw: number
 ): Promise<AssetWithAccount> {
-  const existing = await findMaturityCashAssetForUpdate(client, bond.accountId, bond.market, currency);
+  const existing = await findMaturityCashAssetForUpdate(
+    client,
+    bond.accountId,
+    bond.market,
+    currency,
+    bond.maturityDate ?? bond.valuationDate
+  );
   if (!existing) {
     return createAssetWithClient(client, {
       accountId: bond.accountId,
@@ -1538,14 +1763,15 @@ async function addMaturityCashWithClient(
     });
   }
 
-  return increaseCashValueWithClient(client, existing, amount, fxRateToKrw, bond.maturityDate ?? bond.valuationDate);
+  return changeCashWithClient(client, existing.id, amount, bond.maturityDate ?? bond.valuationDate, fxRateToKrw);
 }
 
 async function findMaturityCashAssetForUpdate(
   client: pg.PoolClient,
   accountId: string,
   market: string,
-  currency: string
+  currency: string,
+  date: string
 ): Promise<AssetWithAccount | null> {
   const result = await client.query<AssetWithAccount>(
     `SELECT ${assetColumns}
@@ -1556,109 +1782,329 @@ async function findMaturityCashAssetForUpdate(
        AND a.market = $2
        AND a.currency = $3
        AND a.name = '만기 현금'
+       AND NOT (a.liquid_from > a.valuation_date AND a.liquid_from > $4)
      ORDER BY a.created_at ASC
      LIMIT 1
      FOR UPDATE OF a`,
-    [accountId, market, currency]
+    [accountId, market, currency, date]
   );
   return result.rows[0] ?? null;
 }
 
-async function increaseCashValueWithClient(
+async function addAccountCashWithClient(
   client: pg.PoolClient,
-  asset: AssetWithAccount,
+  accountId: string,
+  market: string,
+  currency: string,
   amount: number,
   fxRateToKrw: number,
-  valuationDate: string
+  valuationDate: string,
+  notes: string
 ): Promise<AssetWithAccount> {
-  const currentValue = asset.currentValue ?? 0;
-  const nextValue = currentValue + amount;
-  const nextPurchaseFxRate =
-    nextValue > 0 ? (currentValue * asset.purchaseFxRateToKrw + amount * fxRateToKrw) / nextValue : fxRateToKrw;
-  const updated = await updateCashValueWithClient(client, asset.id, nextValue, nextPurchaseFxRate, fxRateToKrw, valuationDate);
-  if (!updated) throw new Error("만기 현금 자산을 업데이트하지 못했습니다.");
-  await saveAssetSnapshotWithClient(client, updated);
-  return updated;
+  const existing = await findAccountCashAssetForUpdate(client, accountId, market, currency, valuationDate);
+  if (!existing) {
+    return createAssetWithClient(client, {
+      accountId,
+      type: "cash",
+      name: "현금",
+      market,
+      ticker: null,
+      currency,
+      quantity: null,
+      averageCost: null,
+      currentValue: amount,
+      valuationDate,
+      purchaseFxRateToKrw: fxRateToKrw,
+      fxRateToKrw,
+      liquidFrom: valuationDate,
+      notes
+    });
+  }
+
+  return changeCashWithClient(client, existing.id, amount, valuationDate, fxRateToKrw);
 }
 
-async function reduceCashMaturityValueWithClient(
+async function findAccountCashAssetForUpdate(
+  client: pg.PoolClient,
+  accountId: string,
+  market: string,
+  currency: string,
+  date: string
+): Promise<AssetWithAccount | null> {
+  const result = await client.query<AssetWithAccount>(
+    `SELECT ${assetColumns}
+     FROM asset_items a
+     JOIN asset_accounts ac ON ac.id = a.account_id
+     WHERE a.account_id = $1
+       AND a.type = 'cash'
+       AND upper(a.currency) = upper($2)
+       AND NOT (a.liquid_from > a.valuation_date AND a.liquid_from > $4)
+     ORDER BY (a.market = $3) DESC, (a.name = '현금') DESC, a.created_at ASC
+     LIMIT 1
+     FOR UPDATE OF a`,
+    [accountId, currency, market, date]
+  );
+  return result.rows[0] ?? null;
+}
+
+async function setAccountCashBalancesWithClient(
+  client: pg.PoolClient,
+  accountId: string,
+  input: Pick<AccountMutationInput, "cashKrw" | "cashUsd" | "cashUsdFxRateToKrw">
+): Promise<void> {
+  const valuationDate = koreanDateString();
+  if (input.cashKrw !== undefined) {
+    await setAccountCashBalanceWithClient(client, accountId, "domestic", "KRW", input.cashKrw ?? 0, 1, valuationDate);
+  }
+  if (input.cashUsd !== undefined) {
+    await setAccountCashBalanceWithClient(
+      client,
+      accountId,
+      "us",
+      "USD",
+      input.cashUsd ?? 0,
+      input.cashUsdFxRateToKrw && input.cashUsdFxRateToKrw > 0 ? input.cashUsdFxRateToKrw : 1,
+      valuationDate
+    );
+  }
+}
+
+async function setAccountCashBalanceWithClient(
+  client: pg.PoolClient,
+  accountId: string,
+  market: string,
+  currency: string,
+  targetValue: number,
+  fxRateToKrw: number,
+  valuationDate: string
+): Promise<void> {
+  const target = Math.max(0, targetValue);
+  const result = await client.query<AssetWithAccount>(
+    `SELECT ${assetColumns}
+     FROM asset_items a
+     JOIN asset_accounts ac ON ac.id = a.account_id
+     WHERE a.account_id = $1
+       AND a.type = 'cash'
+       AND upper(a.currency) = upper($2)
+     ORDER BY (a.liquid_from > a.valuation_date AND a.liquid_from > $4) ASC,
+       (a.market = $3) DESC, (a.name = '현금') DESC, a.created_at ASC
+     FOR UPDATE OF a`,
+    [accountId, currency, market, valuationDate]
+  );
+  const difference = target - result.rows.reduce((sum, asset) => sum + (asset.currentValue ?? 0), 0);
+  if (Math.abs(difference) < cashEpsilon) return;
+
+  if (difference > 0) {
+    const cashAsset = await addAccountCashWithClient(
+      client,
+      accountId,
+      market,
+      currency,
+      difference,
+      fxRateToKrw,
+      valuationDate,
+      "계좌 현금 잔고"
+    );
+    await recordCashAdjustmentWithClient(client, cashAsset, difference, valuationDate);
+    return;
+  }
+
+  let remaining = -difference;
+  for (const cashAsset of result.rows) {
+    const deduction = Math.min(cashAsset.currentValue ?? 0, remaining);
+    if (deduction <= 0) continue;
+    await changeCashWithClient(client, cashAsset.id, -deduction, valuationDate);
+    await recordCashAdjustmentWithClient(client, cashAsset, -deduction, valuationDate);
+    remaining -= deduction;
+  }
+}
+
+const cashEpsilon = 0.000001;
+
+/** Log a balance change that is not a trade (positive: money in, negative: money out). The balance itself is changed by the caller. */
+async function recordCashAdjustmentWithClient(
+  client: pg.PoolClient,
+  cashAsset: AssetWithAccount,
+  amount: number,
+  date: string,
+  details: { id?: string; notes?: string; fxRateToKrw?: number } = {}
+): Promise<void> {
+  const transaction = await insertTransaction(client, {
+    id: details.id,
+    assetId: cashAsset.id,
+    positionKey: assetPositionKey(cashAsset),
+    accountId: cashAsset.accountId,
+    transactionType: "deposit",
+    transactionDate: date,
+    quantity: null,
+    price: null,
+    amount,
+    currency: cashAsset.currency,
+    fxRateToKrw: details.fxRateToKrw ?? cashAsset.fxRateToKrw,
+    realizedGainKrw: 0,
+    dividendIncomeKrw: 0,
+    notes: details.notes ?? "현금 잔액 직접 수정"
+  });
+  await insertCashLink(client, transaction.id, cashAsset.id, amount);
+}
+
+/** The deposit that covered a buy's missing cash lives and dies with that buy. */
+function buyDepositId(buyId: string): string {
+  return `deposit-${buyId}`;
+}
+
+/** Trades may leave a balance below zero; either cover it with an external deposit or refuse the whole change. */
+async function settleCashWithClient(
+  client: pg.PoolClient,
+  date: string,
+  options: CashOptions,
+  buy?: AssetTransaction
+): Promise<void> {
+  const result = await client.query<AssetWithAccount>(
+    `SELECT ${assetColumns}
+     FROM asset_items a
+     JOIN asset_accounts ac ON ac.id = a.account_id
+     WHERE a.type = 'cash' AND a.current_value < -${cashEpsilon}`
+  );
+  for (const cashAsset of result.rows) {
+    const shortage = -(cashAsset.currentValue ?? 0);
+    if (!options.externalDeposit) throw new CashShortageError(shortage, cashAsset.currency);
+
+    const fxRateToKrw = buy?.fxRateToKrw ?? cashAsset.fxRateToKrw;
+    await changeCashWithClient(client, cashAsset.id, shortage, date, fxRateToKrw);
+    await recordCashAdjustmentWithClient(client, cashAsset, shortage, date, {
+      id: buy && buyDepositId(buy.id),
+      notes: "부족한 현금을 외부 입금으로 기록",
+      fxRateToKrw
+    });
+  }
+}
+
+/** Pays for a buy from unlocked account cash and returns the exchange gain realized on the cash that was spent. */
+async function deductAccountCashForBuyWithClient(
+  client: pg.PoolClient,
+  transaction: AssetTransaction,
+  asset: AssetWithAccount,
+  options: CashOptions
+): Promise<number> {
+  let remaining = transaction.amount ?? 0;
+  if (remaining <= 0) return 0;
+  const cashMarket = cashMarketForCurrency(asset.market, transaction.currency);
+
+  const result = await client.query<AssetWithAccount>(
+    `SELECT ${assetColumns}
+     FROM asset_items a
+     JOIN asset_accounts ac ON ac.id = a.account_id
+     WHERE a.account_id = $1
+       AND a.type = 'cash'
+       AND a.id <> $2
+       AND upper(a.currency) = upper($3)
+       AND COALESCE(a.current_value, 0) > 0
+       AND NOT (a.liquid_from > a.valuation_date AND a.liquid_from > $5)
+     ORDER BY (a.market = $4) DESC, (a.name = '현금') DESC, a.created_at ASC
+     FOR UPDATE OF a`,
+    [asset.accountId, asset.id, transaction.currency, cashMarket, transaction.transactionDate]
+  );
+
+  let exchangeGainKrw = 0;
+  for (const cashAsset of result.rows) {
+    const deduction = Math.min(cashAsset.currentValue ?? 0, remaining);
+    if (deduction <= 0) continue;
+
+    await changeCashWithClient(client, cashAsset.id, -deduction, transaction.transactionDate);
+    await insertCashLink(client, transaction.id, cashAsset.id, deduction);
+    exchangeGainKrw += deduction * (transaction.fxRateToKrw - cashAsset.purchaseFxRateToKrw);
+    remaining -= deduction;
+  }
+
+  if (remaining >= cashEpsilon) {
+    const cashAsset = await addAccountCashWithClient(
+      client,
+      asset.accountId,
+      cashMarket,
+      transaction.currency,
+      -remaining,
+      transaction.fxRateToKrw,
+      transaction.transactionDate,
+      "외부 입금"
+    );
+    await insertCashLink(client, transaction.id, cashAsset.id, remaining);
+    await settleCashWithClient(client, transaction.transactionDate, options, transaction);
+  }
+
+  const realizedGainKrw = Math.round(exchangeGainKrw);
+  if (realizedGainKrw !== 0) {
+    await client.query("UPDATE asset_transactions SET realized_gain_krw = $2 WHERE id = $1", [transaction.id, realizedGainKrw]);
+  }
+  return realizedGainKrw;
+}
+
+/** Undo what a buy took from cash, at the rate that cash was originally bought for. Returns whether it used cash at all. */
+async function restoreBuyCashWithClient(client: pg.PoolClient, buyId: string): Promise<boolean> {
+  const links = await listCashLinks(client, buyId);
+  if (links.length === 0) return false;
+
+  const buyResult = await client.query<{ date: string; fxRateToKrw: number; realizedGainKrw: number }>(
+    `SELECT transaction_date::text AS "date", fx_rate_to_krw::float AS "fxRateToKrw", realized_gain_krw::float AS "realizedGainKrw"
+     FROM asset_transactions WHERE id = $1`,
+    [buyId]
+  );
+  const buy = buyResult.rows[0];
+  const deposits = new Map((await listCashLinks(client, buyDepositId(buyId))).map((link) => [link.assetId, link.amount]));
+  const restored = links.map((link) => ({ ...link, amount: link.amount - (deposits.get(link.assetId) ?? 0) }));
+  const total = restored.reduce((sum, link) => sum + link.amount, 0);
+  const originalFxRate = total > 0 ? buy.fxRateToKrw - buy.realizedGainKrw / total : buy.fxRateToKrw;
+
+  await client.query("DELETE FROM asset_transactions WHERE id = $1", [buyDepositId(buyId)]);
+  await client.query("DELETE FROM asset_transaction_cash_links WHERE transaction_id = $1", [buyId]);
+  for (const link of restored) {
+    await changeCashWithClient(client, link.assetId, link.amount, buy.date, originalFxRate);
+  }
+  return true;
+}
+
+async function listCashLinks(client: pg.PoolClient, transactionId: string): Promise<Array<{ assetId: string; amount: number }>> {
+  const result = await client.query<{ assetId: string; amount: number }>(
+    `SELECT asset_id AS "assetId", amount::float AS "amount" FROM asset_transaction_cash_links WHERE transaction_id = $1`,
+    [transactionId]
+  );
+  return result.rows;
+}
+
+async function changeCashWithClient(
   client: pg.PoolClient,
   assetId: string,
   amount: number,
-  valuationDate: string
-): Promise<void> {
+  date: string,
+  fxRateToKrw?: number
+): Promise<AssetWithAccount> {
   const asset = await getAssetById(client, assetId);
-  if (!asset) return;
+  if (!asset) throw new Error("현금 자산을 찾을 수 없습니다.");
 
-  const nextValue = Math.max(0, (asset.currentValue ?? 0) - amount);
-  const updated = await updateCashValueWithClient(
-    client,
-    asset.id,
-    nextValue,
-    asset.purchaseFxRateToKrw,
-    asset.fxRateToKrw,
-    valuationDate
-  );
-  if (updated) await saveAssetSnapshotWithClient(client, updated);
-}
+  const currentValue = asset.currentValue ?? 0;
+  const nextValue = Math.abs(currentValue + amount) < cashEpsilon ? 0 : currentValue + amount;
+  const purchaseFxRateToKrw =
+    fxRateToKrw === undefined || amount <= 0
+      ? asset.purchaseFxRateToKrw
+      : currentValue <= 0
+        ? fxRateToKrw
+        : (currentValue * asset.purchaseFxRateToKrw + amount * fxRateToKrw) / nextValue;
 
-async function updateCashValueWithClient(
-  client: pg.PoolClient,
-  id: string,
-  currentValue: number,
-  purchaseFxRateToKrw: number,
-  fxRateToKrw: number,
-  valuationDate: string
-): Promise<AssetWithAccount | null> {
-  const result = await client.query<AssetWithAccount>(
-    `WITH updated AS (
-       UPDATE asset_items
-       SET current_value = $2,
-           purchase_fx_rate_to_krw = $3,
-           fx_rate_to_krw = $4,
-           valuation_date = $5,
-           liquid_from = LEAST(liquid_from, $5),
-           last_price_error = NULL
-       WHERE id = $1
-       RETURNING
-         id,
-         account_id AS "accountId",
-         type,
-         name,
-         market,
-         ticker,
-         currency,
-         quantity::float AS "quantity",
-         average_cost::float AS "averageCost",
-         current_value::float AS "currentValue",
-         valuation_date::text AS "valuationDate",
-         purchase_fx_rate_to_krw::float AS "purchaseFxRateToKrw",
-         fx_rate_to_krw::float AS "fxRateToKrw",
-         price_source AS "priceSource",
-         last_price_at AS "lastPriceAt",
-         last_price_error AS "lastPriceError",
-         liquid_from::text AS "liquidFrom",
-         maturity_date::text AS "maturityDate",
-         maturity_amount::float AS "maturityAmount",
-         maturity_currency AS "maturityCurrency",
-         maturity_fx_rate_to_krw::float AS "maturityFxRateToKrw",
-         auto_convert_on_maturity AS "autoConvertOnMaturity",
-         matured_at AS "maturedAt",
-         notes,
-         created_at AS "createdAt"
-     )
-     SELECT
-       u.*,
-       ac.name AS "accountName",
-       ac.institution,
-       ac.liquidity_restricted AS "accountLiquidityRestricted",
-       ac.liquidity_unlock_date::text AS "accountLiquidityUnlockDate",
-       ac.liquidity_restriction_reason AS "accountLiquidityRestrictionReason"
-     FROM updated u
-     JOIN asset_accounts ac ON ac.id = u."accountId"`,
-    [id, currentValue, purchaseFxRateToKrw, fxRateToKrw, valuationDate]
+  // valuation_date is the day the cash was first held and never moves forward; a lock on the cash stays in place.
+  await client.query(
+    `UPDATE asset_items
+     SET current_value = $2,
+         purchase_fx_rate_to_krw = $3,
+         fx_rate_to_krw = $4,
+         liquid_from = CASE WHEN liquid_from > valuation_date THEN liquid_from ELSE LEAST(liquid_from, $5::date) END,
+         valuation_date = LEAST(valuation_date, $5::date),
+         last_price_error = NULL
+     WHERE id = $1`,
+    [assetId, nextValue, purchaseFxRateToKrw, fxRateToKrw ?? asset.fxRateToKrw, date]
   );
-  return result.rows[0] ?? null;
+  const updated = (await getAssetById(client, assetId))!;
+  await saveAssetSnapshotWithClient(client, { ...updated, valuationDate: date });
+  return updated;
 }
 
 async function resolveTransactionLots(
@@ -1739,6 +2185,10 @@ async function applyFifoSellLots(
   return deductions;
 }
 
+function sumQuantity(lots: AssetWithAccount[]): number {
+  return lots.reduce((sum, lot) => sum + (lot.quantity ?? 0), 0);
+}
+
 function compareCreatedAt(left: string | Date, right: string | Date): number {
   return new Date(left).getTime() - new Date(right).getTime();
 }
@@ -1757,10 +2207,54 @@ async function insertTransactionLots(
   }
 }
 
+async function attachTransactionLots(
+  client: pg.Pool | pg.PoolClient,
+  transactions: AssetTransaction[]
+): Promise<AssetTransaction[]> {
+  if (transactions.length === 0) return transactions;
+
+  const lotResult = await client.query<AssetTransactionLot & { transactionId: string }>(
+    `SELECT
+       l.transaction_id AS "transactionId",
+       l.asset_id AS "assetId",
+       a.name AS "assetName",
+       a.ticker,
+       a.currency,
+       l.quantity::float AS "quantity",
+       a.average_cost::float AS "averageCost",
+       a.purchase_fx_rate_to_krw::float AS "purchaseFxRateToKrw",
+       l.realized_gain_krw::float AS "realizedGainKrw"
+     FROM asset_transaction_lots l
+     JOIN asset_items a ON a.id = l.asset_id
+     WHERE l.transaction_id = ANY($1::text[])
+     ORDER BY a.valuation_date ASC, a.created_at ASC`,
+    [transactions.map((transaction) => transaction.id)]
+  );
+  const lotsByTransaction = lotResult.rows.reduce<Map<string, AssetTransactionLot[]>>((acc, lot) => {
+    const { transactionId, ...item } = lot;
+    acc.set(transactionId, [...(acc.get(transactionId) ?? []), item]);
+    return acc;
+  }, new Map());
+
+  const cashResult = await client.query<{ id: string }>(
+    `SELECT DISTINCT transaction_id AS "id" FROM asset_transaction_cash_links WHERE transaction_id = ANY($1::text[])`,
+    [transactions.map((transaction) => transaction.id)]
+  );
+  const cashTransactionIds = new Set(cashResult.rows.map((row) => row.id));
+
+  return transactions.map((transaction) => ({
+    ...transaction,
+    lots: lotsByTransaction.get(transaction.id) ?? [],
+    affectsCash: cashTransactionIds.has(transaction.id)
+  }));
+}
+
 async function insertCashLink(client: pg.PoolClient, transactionId: string, assetId: string, amount: number): Promise<void> {
   await client.query(
     `INSERT INTO asset_transaction_cash_links (transaction_id, asset_id, amount)
-     VALUES ($1, $2, $3)`,
+     VALUES ($1, $2, $3)
+     ON CONFLICT (transaction_id, asset_id)
+     DO UPDATE SET amount = asset_transaction_cash_links.amount + EXCLUDED.amount`,
     [transactionId, assetId, amount]
   );
 }
@@ -1772,7 +2266,20 @@ function estimateNativeAmount(quantity: number | null, priceOrAmount: number | n
   return priceOrAmount;
 }
 
-function aggregatePositions(assets: AssetValuation[]): AssetPosition[] {
+function cashCurrencyForMarketCurrency(market: string, currency: string): string {
+  const normalizedCurrency = currency.trim().toUpperCase();
+  if (market === "us" || normalizedCurrency === "USD") return "USD";
+  if (market === "domestic" || normalizedCurrency === "KRW") return "KRW";
+  return normalizedCurrency || "KRW";
+}
+
+function cashMarketForCurrency(assetMarket: string, currency: string): string {
+  if (currency.toUpperCase() === "USD") return "us";
+  if (currency.toUpperCase() === "KRW") return "domestic";
+  return assetMarket;
+}
+
+export function aggregatePositions(assets: AssetValuation[]): AssetPosition[] {
   const groups = assets.reduce<Map<string, AssetValuation[]>>((acc, asset) => {
     const key = assetPositionKey(asset);
     acc.set(key, [...(acc.get(key) ?? []), asset]);
@@ -1881,40 +2388,4 @@ function estimateAssetNativeCost(asset: AssetValuation) {
   }
 
   return estimateAssetNativeValue(asset);
-}
-
-export async function listStoredHistory(startDate: string, endDate: string, assetIds: string[]): Promise<HistoryPoint[]> {
-  if (assetIds.length === 0) {
-    return [];
-  }
-
-  const result = await pool.query<HistoryPoint>(
-    `WITH required_assets AS (
-       SELECT unnest($3::text[]) AS asset_id
-     )
-     SELECT
-       h.valuation_date::text AS "date",
-       COALESCE(SUM(h.value_krw), 0)::float AS "totalValueKrw",
-       COALESCE(SUM(CASE WHEN a.liquid_from <= h.valuation_date THEN h.value_krw ELSE 0 END), 0)::float AS "liquidValueKrw",
-       (COALESCE(SUM(h.value_krw), 0) - COALESCE(SUM(CASE WHEN a.liquid_from <= h.valuation_date THEN h.value_krw ELSE 0 END), 0))::float AS "lockedValueKrw",
-       COALESCE(SUM(h.cost_krw), 0)::float AS "totalCostKrw",
-       (COALESCE(SUM(h.value_krw), 0) - COALESCE(SUM(h.cost_krw), 0))::float AS "gainKrw",
-       CASE
-         WHEN COALESCE(SUM(h.cost_krw), 0) > 0
-           THEN ROUND(((COALESCE(SUM(h.value_krw), 0) - COALESCE(SUM(h.cost_krw), 0)) / COALESCE(SUM(h.cost_krw), 0) * 100)::numeric, 1)::float
-         ELSE NULL
-       END AS "gainRate",
-       0::float AS "realizedGainKrw",
-       0::float AS "dividendIncomeKrw",
-       (COALESCE(SUM(h.value_krw), 0) - COALESCE(SUM(h.cost_krw), 0))::float AS "totalIncomeKrw"
-     FROM asset_value_history h
-     JOIN asset_items a ON a.id = h.asset_id
-     JOIN required_assets r ON r.asset_id = h.asset_id
-     WHERE h.valuation_date BETWEEN $1 AND $2
-     GROUP BY h.valuation_date
-     HAVING COUNT(DISTINCT h.asset_id) = (SELECT COUNT(*) FROM required_assets)
-     ORDER BY h.valuation_date ASC`,
-    [startDate, endDate, assetIds]
-  );
-  return result.rows;
 }

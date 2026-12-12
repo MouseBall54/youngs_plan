@@ -9,9 +9,11 @@ export type Account = {
   id: string;
   name: string;
   institution: string | null;
+  iconKey: string | null;
   liquidityRestricted: boolean;
   liquidityUnlockDate: string | null;
   liquidityRestrictionReason: string | null;
+  archivedAt: string | null;
   createdAt: string;
 };
 
@@ -135,6 +137,19 @@ export type AssetTransaction = {
   createdAt: string;
   assetName: string | null;
   ticker: string | null;
+  lots: AssetTransactionLot[];
+  affectsCash: boolean;
+};
+
+export type AssetTransactionLot = {
+  assetId: string;
+  assetName: string;
+  ticker: string | null;
+  currency: string;
+  quantity: number;
+  averageCost: number | null;
+  purchaseFxRateToKrw: number;
+  realizedGainKrw: number;
 };
 
 export type HistoryResponse = {
@@ -157,25 +172,6 @@ export type PriceRefreshResponse = {
     fxRateToKrw?: number;
     message?: string;
   }>;
-};
-
-export type PriceHistoryRefreshResponse = {
-  updatedAt: string;
-  startDate: string;
-  endDate: string;
-  results: Array<{
-    ticker: string | null;
-    market: AssetMarket;
-    ok: boolean;
-    count: number;
-    source?: PriceSource;
-    message?: string;
-  }>;
-  fxResult: {
-    ok: boolean;
-    count: number;
-    message?: string;
-  } | null;
 };
 
 export type TickerSearchResult = {
@@ -219,6 +215,9 @@ export type DashboardData = {
   accounts: Account[];
   summary: Summary;
   positions: AssetPosition[];
+  /** Valued today even when a past date is shown; edits always start from these. */
+  currentAssets: AssetValuation[];
+  currentPositions: AssetPosition[];
   history: HistoryPoint[];
   transactions: AssetTransaction[];
   syncedAt: string;

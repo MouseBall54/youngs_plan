@@ -5,6 +5,7 @@ type SimulationAssetAvailabilityInput = {
   valuationDate: string;
   liquidFrom: string;
   maturityDate: string | null;
+  autoConvertOnMaturity?: boolean;
   accountLiquidityRestricted: boolean;
   accountLiquidityUnlockDate: string | null;
   accountLiquidityRestrictionReason: string | null;
@@ -25,7 +26,8 @@ export type SimulationAssetAvailability = {
 export function simulationAssetAvailability(asset: SimulationAssetAvailabilityInput): SimulationAssetAvailability {
   const restrictions: SimulationAssetRestriction[] = [
     {
-      date: asset.liquidFrom || asset.valuationDate,
+      // A matured bond is cash, even if its sale restriction was set to a later day.
+      date: maturesAutomatically(asset) && asset.maturityDate! < asset.liquidFrom ? asset.maturityDate! : asset.liquidFrom || asset.valuationDate,
       blockReason: "asset",
       restrictionText: "자산 제한"
     }
@@ -58,6 +60,45 @@ export function simulationAssetAvailability(asset: SimulationAssetAvailabilityIn
     blockReason: latest.blockReason,
     restrictionText: latest.date <= asset.valuationDate ? "제한 없음" : latest.restrictionText
   };
+}
+
+function maturesAutomatically(asset: { type: AssetType; maturityDate: string | null; autoConvertOnMaturity?: boolean }) {
+  return asset.type === "bond" && asset.maturityDate !== null && asset.autoConvertOnMaturity === true;
+}
+
+/** What a bond pays out at maturity, at today's exchange rate; null when it does not convert to cash. */
+export function simulationMaturity(asset: {
+  type: AssetType;
+  maturityDate: string | null;
+  autoConvertOnMaturity: boolean;
+  maturityAmount: number | null;
+  maturityCurrency: string | null;
+  maturityFxRateToKrw: number | null;
+  currency: string;
+  fxRateToKrw: number;
+}) {
+  if (!maturesAutomatically(asset) || asset.maturityAmount === null) return null;
+  const currency = asset.maturityCurrency ?? asset.currency;
+  const fxRateToKrw = currency === "KRW" ? 1 : currency === asset.currency ? asset.fxRateToKrw : asset.maturityFxRateToKrw ?? 1;
+  return { date: asset.maturityDate!, valueKrw: Math.round(asset.maturityAmount * fxRateToKrw) };
+}
+
+/** Counted from the first date, so a payment on the 31st returns to the 31st after a short month. */
+export function monthlyDates(startDate: string, endDate: string): string[] {
+  const dates: string[] = [];
+  for (let index = 0; ; index += 1) {
+    const date = addMonths(startDate, index);
+    if (date > endDate) return dates;
+    dates.push(date);
+  }
+}
+
+export function addMonths(value: string, months: number) {
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.toISOString().slice(0, 10);
 }
 
 export function simulationAssetState(
