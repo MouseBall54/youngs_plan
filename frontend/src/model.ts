@@ -134,14 +134,6 @@ export type SimulationResult = {
   assetRows: SimulationAssetRow[];
 };
 
-export type DashboardIncomePeriodRow = {
-  label: string;
-  date: string | null;
-  valueKrw: number | null;
-  deltaKrw: number | null;
-  rate: number | null;
-};
-
 export type DashboardLoadOptions = {
   refreshLatest?: boolean;
   allowCachedData?: boolean;
@@ -205,6 +197,8 @@ export type MetricTone = "neutral" | "positive" | "negative" | "warning";
 export type MetricTile = {
   key: string;
   detailKey?: string;
+  /** Details opened from this tile, when it has more than one: key and tab label. */
+  detailViews?: Record<string, string>;
   title: string;
   value: ReactNode;
   detail?: string;

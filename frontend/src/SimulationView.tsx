@@ -4,7 +4,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Banknote, BarChart3, CircleDollarSign, Landmark, Pencil, Plus, Trash2 } from "lucide-react";
+import { Banknote, CircleDollarSign, Pencil, Plus, Trash2 } from "lucide-react";
 import { type FieldErrors, normalizeNumberFields } from "./assetFormState";
 import type { Account, SimulationAvailability, SimulationIncome, SimulationIncomeType } from "./types";
 import {
@@ -29,7 +29,6 @@ import {
 import { DateField, errorStatus, FormError, Segmented } from "./ui";
 import { chartAxisPoints, chartYAxisTicks, visibleTimelineMarkerIndexes } from "./TimelineChart";
 import { buildSimulationMetricDetails } from "./metricDetails";
-import { LiquiditySplitBar } from "./Allocation";
 import { MetricGrid } from "./MetricGrid";
 import {
   buildSimulationAssumptionGroups,
@@ -127,33 +126,19 @@ export function SimulationView({
 
   const simulationMetrics: MetricTile[] = [
     {
-      key: "simulation-total",
-      detailKey: "simulation-total",
-      title: "예상 총자산",
-      value: compactKrw(finalPoint.totalValueKrw),
-      detail: `시작 대비 ${compactSignedKrw(finalDeltaKrw)}`,
-      icon: <BarChart3 />
-    },
-    {
       key: "simulation-liquid",
       detailKey: "simulation-liquid",
+      detailViews: { "simulation-liquid": "현금화 가능", "simulation-locked": "제한 자산" },
       title: "현금화 가능",
       value: compactKrw(finalPoint.liquidValueKrw),
+      detail: `전체의 ${formatPercent(liquidityRatio)} · 제한 ${compactKrw(finalPoint.lockedValueKrw)}`,
       icon: <CircleDollarSign />
-    },
-    {
-      key: "simulation-locked",
-      detailKey: "simulation-locked",
-      title: "제한 자산",
-      value: compactKrw(finalPoint.lockedValueKrw),
-      detail: `계좌 ${compactKrw(finalPoint.accountLockedValueKrw)} · 자산 ${compactKrw(finalPoint.assetLockedValueKrw)}`,
-      icon: <Landmark />,
-      tone: "warning"
     },
     {
       key: "simulation-income",
       detailKey: "simulation-income",
-      title: "누적 예상 수입",
+      detailViews: { "simulation-income": "예상 수입", "simulation-total": "총자산 구성" },
+      title: "예상 수입",
       value: compactKrw(result.cumulativeIncomeKrw),
       detail: `입력값 ${incomes.length}개`,
       icon: <Banknote />
@@ -167,24 +152,8 @@ export function SimulationView({
           <span>종료 시점 예상 총자산</span>
           <strong>{formatKrw(finalPoint.totalValueKrw)}</strong>
           <p>
-            시작 대비 {compactSignedKrw(finalDeltaKrw)} · 시작 자산 {compactKrw(result.startingAssetsKrw)} · 예상 수입{" "}
-            {compactKrw(result.cumulativeIncomeKrw)}
+            시작 대비 {compactSignedKrw(finalDeltaKrw)} · 시작 자산 {compactKrw(result.startingAssetsKrw)}
           </p>
-        </div>
-        <div className="simulationLiquidity">
-          <div>
-            <span>현금화 가능</span>
-            <b>{formatPercent(liquidityRatio)}</b>
-          </div>
-          <LiquiditySplitBar liquidRatio={liquidityRatio} />
-          <small>
-            {compactKrw(finalPoint.liquidValueKrw)} 가능 · {compactKrw(finalPoint.lockedValueKrw)} 제한
-          </small>
-          {finalPoint.lockedValueKrw > 0 && (
-            <small>
-              계좌 {compactKrw(finalPoint.accountLockedValueKrw)} · 자산 {compactKrw(finalPoint.assetLockedValueKrw)}
-            </small>
-          )}
         </div>
       </section>
 

@@ -8,6 +8,7 @@ import {
   formatKrw,
   formatPercent,
   formatSignedKrw,
+  formatSignedPercent,
   formatSignedUsd,
   formatUsd,
   gainClass
@@ -107,6 +108,7 @@ export function AllocationAnalysis({
         onToggle={toggleBreakdownCategory}
       />
       <div className="allocationBreakdownList">
+        <AllocationListHeader labels={["분류", "평가액", "비중"]} />
         {visibleItems.map((item, index) => {
           const color = allocationColors[index % allocationColors.length];
           const isActive = activeBreakdownCategory === item.key;
@@ -144,6 +146,16 @@ export function AllocationAnalysis({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function AllocationListHeader({ labels }: { labels: [string, string, string] }) {
+  return (
+    <div className="allocationListHeader" aria-hidden="true">
+      {labels.map((label) => (
+        <span key={label}>{label}</span>
+      ))}
     </div>
   );
 }
@@ -469,6 +481,7 @@ export function AccountBreakdownList({
 
   return (
     <div className="allocationBreakdownList">
+      <AllocationListHeader labels={["계좌", "평가액", "수익률"]} />
       {items.map((item, index) => {
         const color = allocationColors[index % allocationColors.length];
         const groupAssets = accountAssetsForBreakdown(assets, item.key);
@@ -483,7 +496,7 @@ export function AccountBreakdownList({
                 <strong>{item.label}</strong>
               </span>
               <span className="allocationAmount">{allocationBreakdownAmount(groupAssets, item.valueKrw, currencyView)}</span>
-              <b className={gainClass(item.gainKrw)}>{formatPercent(item.gainRate)}</b>
+              <b className={gainClass(item.gainKrw)}>{formatSignedPercent(item.gainRate)}</b>
               <span className="allocationBar" aria-hidden="true">
                 <i style={{ width: `${Math.min(100, item.share)}%`, background: color }} />
               </span>
@@ -500,17 +513,6 @@ export function AccountBreakdownList({
           </div>
         );
       })}
-    </div>
-  );
-}
-
-export function LiquiditySplitBar({ liquidRatio }: { liquidRatio: number }) {
-  const safeLiquidRatio = Math.max(0, Math.min(100, liquidRatio));
-
-  return (
-    <div className="liquiditySplitBar" role="presentation">
-      <span style={{ width: `${safeLiquidRatio}%` }} />
-      <i style={{ width: `${100 - safeLiquidRatio}%` }} />
     </div>
   );
 }

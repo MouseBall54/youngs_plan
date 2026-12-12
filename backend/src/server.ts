@@ -46,7 +46,7 @@ import { validationMessage } from "./validation.js";
 import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
 import type { AssetWithAccount, DashboardData } from "./types.js";
 import type { HistoricalValuationData } from "./valuation.js";
-import { buildProjectionHistory, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
+import { buildProjectionHistory, dayChange, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
@@ -204,7 +204,8 @@ app.get("/api/dashboard/snapshot", async (req, res, next) => {
     const targetDate = String(req.query.date ?? today());
     const snapshot = await getDashboardSnapshot(targetDate);
     // Past dates are valued differently from today, so a screen saved on another day is rebuilt.
-    if (!snapshot || koreanDateString(new Date(snapshot.syncedAt)) !== today()) {
+    // So is one saved before fxGainKrw existed.
+    if (!snapshot || koreanDateString(new Date(snapshot.syncedAt)) !== today() || snapshot.payload.history.some((point) => point.fxGainKrw === undefined)) {
       res.status(204).send();
       return;
     }
@@ -690,7 +691,8 @@ async function runMaturityCheck() {
 
 async function buildSummary(targetDate: string) {
   const { assets, data } = await valuationFor(targetDate, "all");
-  return summarizeByDate(assets, targetDate, await transactionTotalsUntil(targetDate), data);
+  const summary = summarizeByDate(assets, targetDate, await transactionTotalsUntil(targetDate), data);
+  return { ...summary, dayChange: dayChange(summary.assets, targetDate, data) };
 }
 
 async function buildDashboardData(targetDate: string): Promise<DashboardData> {

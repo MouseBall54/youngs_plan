@@ -5,6 +5,7 @@ import type {
   AssetWithAccount,
   AssetValuation,
   BreakdownItem,
+  DayChange,
   FxRateHistory,
   HistoryPoint
 } from "./types.js";
@@ -164,6 +165,72 @@ export function summarizeByDate(
   };
 }
 
+/** What the assets held on a date gained since the trading day before, split into price and exchange rate. */
+export function dayChange(valued: AssetValuation[], targetDate: string, historicalData: HistoricalValuationData): DayChange | null {
+  const { prices, fxRates } = historicalLookups(historicalData);
+  const key = (asset: AssetValuation) => `${asset.market}:${asset.ticker!.toUpperCase()}`;
+  const sessions = new Map(
+    valued
+      .filter((asset) => asset.ticker)
+      .map((asset) => {
+        const rows = prices.get(key(asset)) ?? [];
+        const latest = latestOnOrBefore(rows, targetDate);
+        return [key(asset), { latest, previous: latest && rows[rows.indexOf(latest) - 1] }] as const;
+      })
+  );
+  const latestDates = [...sessions.values()].flatMap(({ latest }) => (latest ? [latest.priceDate] : []));
+  if (latestDates.length === 0) return null;
+
+  // Markets close on different days. One that has not traded for days would repeat an old move, so it counts as unchanged.
+  const staleBefore = shiftDays(maxDate(latestDates), -4);
+  for (const [ticker, { latest, previous }] of sessions) {
+    if (!latest || !previous || latest.priceDate < staleBefore) sessions.delete(ticker);
+  }
+  if (sessions.size === 0) return null;
+
+  const since = maxDate([...sessions.values()].map(({ previous }) => previous!.priceDate));
+  const previousUsdRate = latestOnOrBefore(fxRates.get("USD:KRW") ?? [], since)?.rate;
+  const movers = new Map<string, { name: string; changeKrw: number; baseKrw: number }>();
+  let fxKrw = 0;
+
+  for (const asset of valued) {
+    const fxRate = asset.fxRateToKrw;
+    const usesUsd = asset.currency.toUpperCase() === "USD" || asset.market === "us";
+    const previous = asset.ticker ? sessions.get(key(asset))?.previous : undefined;
+    const value = estimateBaseValue(asset);
+    let baseValue = value;
+
+    if (previous && asset.quantity !== null) {
+      // Bought since then: only the move after the purchase is a gain.
+      const basePrice = asset.valuationDate > previous.priceDate ? asset.averageCost ?? previous.closePrice : previous.closePrice;
+      baseValue = basePrice * asset.quantity;
+      const mover = movers.get(key(asset)) ?? { name: asset.name, changeKrw: 0, baseKrw: 0 };
+      mover.changeKrw += (value - baseValue) * fxRate;
+      mover.baseKrw += baseValue * fxRate;
+      movers.set(key(asset), mover);
+    }
+    if (usesUsd) {
+      const baseRate = asset.valuationDate > since ? asset.purchaseFxRateToKrw : previousUsdRate ?? fxRate;
+      fxKrw += baseValue * (fxRate - baseRate);
+    }
+  }
+
+  return {
+    since,
+    priceKrw: roundKrw([...movers.values()].reduce((sum, mover) => sum + mover.changeKrw, 0)),
+    fxKrw: roundKrw(fxKrw),
+    movers: [...movers.entries()]
+      .map(([ticker, mover]) => ({
+        key: ticker,
+        name: mover.name,
+        changeKrw: roundKrw(mover.changeKrw),
+        rate: mover.baseKrw > 0 ? roundRate((mover.changeKrw / mover.baseKrw) * 100) : 0
+      }))
+      .filter((mover) => mover.changeKrw !== 0)
+      .sort((a, b) => Math.abs(b.changeKrw) - Math.abs(a.changeKrw))
+  };
+}
+
 export function buildProjectionHistory(
   assets: AssetWithAccount[],
   endDate: string,
@@ -174,10 +241,18 @@ export function buildProjectionHistory(
 ): HistoryPoint[] {
   let realizedGainKrw = initialIncome.realizedGainKrw ?? 0;
   let dividendIncomeKrw = initialIncome.dividendIncomeKrw ?? 0;
+  let fxGainKrw = 0;
+  let heldUsd: Array<{ value: number; fxRate: number }> = [];
   return eachDate(endDate, days).map((date) => {
     realizedGainKrw += incomesByDate[date]?.realizedGainKrw ?? 0;
     dividendIncomeKrw += incomesByDate[date]?.dividendIncomeKrw ?? 0;
     const summary = summarizeByDate(assets, date, { realizedGainKrw, dividendIncomeKrw }, historicalData);
+    const usdRate = latestOnOrBefore(historicalLookups(historicalData).fxRates.get("USD:KRW") ?? [], date)?.rate;
+    // What the dollars held the day before gained from the rate alone, whatever happened to them today.
+    if (usdRate !== undefined) fxGainKrw += heldUsd.reduce((sum, asset) => sum + asset.value * (usdRate - asset.fxRate), 0);
+    heldUsd = summary.assets
+      .filter((asset) => asset.currency.toUpperCase() === "USD" || asset.market === "us")
+      .map((asset) => ({ value: estimateBaseValue(asset), fxRate: asset.fxRateToKrw }));
     return {
       date,
       totalValueKrw: summary.totalValueKrw,
@@ -188,7 +263,8 @@ export function buildProjectionHistory(
       gainRate: summary.totalGainRate,
       realizedGainKrw: summary.realizedGainKrw,
       dividendIncomeKrw: summary.dividendIncomeKrw,
-      totalIncomeKrw: summary.totalIncomeKrw
+      totalIncomeKrw: summary.totalIncomeKrw,
+      fxGainKrw: roundKrw(fxGainKrw)
     };
   });
 }
@@ -306,6 +382,12 @@ function rowDate(row: { priceDate?: string; rateDate?: string; date?: string }) 
 
 function maxDate(dates: string[]) {
   return dates.reduce((max, date) => (date > max ? date : max));
+}
+
+function shiftDays(value: string, days: number) {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 function roundKrw(value: number): number {

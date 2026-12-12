@@ -7,24 +7,30 @@ import { Pencil, Trash2 } from "lucide-react";
 import type { AssetTransaction, AssetValuation, TransactionType } from "./types";
 import {
   assetLabels,
+  formatDisplayDate,
+  formatFxRate,
   formatKrw,
   formatPercent,
+  formatQuantity,
   formatSignedKrw,
+  formatSignedPercent,
   gainClass,
   marketLabels,
   nativeTransactionAmount,
   transactionLabel,
   transactionListPageSize
 } from "./format";
-import { assetDisplayValue, formatAssetDateMeta, formatBondMaturityMeta, formatNativeAmount, priceSourceLabel } from "./assetRows";
+import { assetDisplayValue, formatAssetPurchaseDates, formatBondMaturityMeta, formatNativeAmount, priceSourceLabel } from "./assetRows";
 
 export function AssetList({
   assets,
+  totalValueKrw,
   showKrwForUsd,
   onEdit,
   onDelete
 }: {
   assets: AssetValuation[];
+  totalValueKrw: number;
   showKrwForUsd: boolean;
   onEdit: (asset: AssetValuation) => void;
   onDelete: (asset: AssetValuation) => void;
@@ -41,55 +47,91 @@ export function AssetList({
         const canModify = lotCount === 1;
 
         return (
-          <article className={asset.isLiquidByDate ? "assetItem liquid" : "assetItem"} key={asset.id}>
-            <div className="assetMain">
-              <div>
-                <strong>{asset.name}</strong>
-                <span>
-                  {asset.accountName} · {assetLabels[asset.type]} · {marketLabels[asset.market]}
-                  {asset.ticker ? ` · ${asset.ticker}` : ""}
-                </span>
-              </div>
-              <div className="assetValue">
-                <b>{display.value}</b>
-                <span className={gainClass(display.gainValue)}>
-                  {display.gain} · {formatPercent(display.gainRate)}
-                </span>
-              </div>
-            </div>
-            <div className="assetMeta">
+          <details className="assetItem foldedRow" key={asset.id}>
+            <summary>
               <span>
-                {asset.currency}
-                {asset.quantity !== null ? ` · ${asset.quantity.toLocaleString("ko-KR")}주` : ""}
-                {asset.averageCost !== null ? ` · 평균단가 ${formatNativeAmount(asset.averageCost, asset.currency)}` : ""}
-                {asset.currency !== "KRW"
-                  ? ` · 매수환율 ${asset.purchaseFxRateToKrw.toLocaleString("ko-KR")} · 현재환율 ${asset.fxRateToKrw.toLocaleString("ko-KR")}`
-                  : ""}
+                <strong>{asset.name}</strong>
+                <small>
+                  {asset.accountName} · 비중 {formatPercent(totalValueKrw > 0 ? (asset.valueKrw / totalValueKrw) * 100 : 0)}
+                  {asset.lastPriceError && <em className="errorText"> · 시세 오류</em>}
+                </small>
               </span>
-              <span>{formatAssetDateMeta(asset)}</span>
-              {asset.accountLiquidityRestricted && (
-                <span className="accountRestrictionBadge">
-                  계좌 제한{asset.accountLiquidityUnlockDate ? ` ${asset.accountLiquidityUnlockDate} 이후` : ""}
-                </span>
+              <span>
+                <b>{display.value}</b>
+                <small className={gainClass(display.gainValue)}>
+                  {display.gain} · {formatSignedPercent(display.gainRate)}
+                </small>
+              </span>
+            </summary>
+            <dl className="foldedRowDetails">
+              <div>
+                <dt>분류</dt>
+                <dd>
+                  {assetLabels[asset.type]} · {marketLabels[asset.market]}
+                  {asset.ticker ? ` · ${asset.ticker}` : ""}
+                </dd>
+              </div>
+              {asset.quantity !== null && (
+                <div>
+                  <dt>수량</dt>
+                  <dd>
+                    {formatQuantity(asset.quantity)}주{lotCount > 1 ? ` · 매수 ${lotCount}건` : ""}
+                  </dd>
+                </div>
               )}
-              {asset.type === "bond" && asset.maturityDate && <span>{formatBondMaturityMeta(asset)}</span>}
-              <span>{priceSourceLabel(asset.priceSource)}</span>
-              {asset.lastPriceError && <span className="errorText">{asset.lastPriceError}</span>}
-            </div>
-            <div className="rowActions">
-              <IconButton label={`${asset.name} 수정`} icon={<Pencil size={16} />} variant="ghost" onClick={() => onEdit(asset)} />
+              {asset.averageCost !== null && (
+                <div>
+                  <dt>평균단가</dt>
+                  <dd>{formatNativeAmount(asset.averageCost, asset.currency)}</dd>
+                </div>
+              )}
+              {asset.currency !== "KRW" && (
+                <div>
+                  <dt>환율</dt>
+                  <dd>
+                    매수 {formatFxRate(asset.purchaseFxRateToKrw)} · 현재 {formatFxRate(asset.fxRateToKrw)}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>매수일</dt>
+                <dd>{formatAssetPurchaseDates(asset)}</dd>
+              </div>
+              {!asset.isLiquidByDate && (
+                <div>
+                  <dt>현금화 가능</dt>
+                  <dd className="accountRestrictionBadge">
+                    {formatDisplayDate(asset.effectiveLiquidFrom)}부터{asset.liquidityBlockReason === "account" ? " · 계좌 제한" : ""}
+                  </dd>
+                </div>
+              )}
+              {asset.type === "bond" && asset.maturityDate && (
+                <div>
+                  <dt>만기</dt>
+                  <dd>{formatBondMaturityMeta(asset)}</dd>
+                </div>
+              )}
+              <div>
+                <dt>시세</dt>
+                <dd>
+                  {priceSourceLabel(asset.priceSource)}
+                  {asset.lastPriceError && <span className="errorText"> · {asset.lastPriceError}</span>}
+                </dd>
+              </div>
+            </dl>
+            <div className="foldedRowActions">
+              <Button label={`${asset.name} 수정`} variant="secondary" icon={<Pencil size={16} />} onClick={() => onEdit(asset)}>
+                수정
+              </Button>
               {canModify ? (
-                <IconButton
-                  label={`${asset.name} 삭제`}
-                  icon={<Trash2 size={16} />}
-                  variant="ghost"
-                  onClick={() => onDelete(asset)}
-                />
+                <Button label={`${asset.name} 삭제`} variant="secondary" icon={<Trash2 size={16} />} onClick={() => onDelete(asset)}>
+                  삭제
+                </Button>
               ) : (
-                <span className="aggregateBadge">{lotCount}건 합산 · 티커 연동</span>
+                <small>여러 번 나눠 산 자산은 아래 거래 히스토리에서 건별로 지웁니다.</small>
               )}
             </div>
-          </article>
+          </details>
         );
       })}
     </div>

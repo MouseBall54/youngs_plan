@@ -13,10 +13,12 @@ export function historyPointsForRange(points: HistoryPoint[], targetDate: string
 
 export const TimelineChart = memo(function TimelineChart({
   points,
+  figure,
   basisDate,
   isUpdating = false
 }: {
   points: HistoryPoint[];
+  figure: "totalValueKrw" | "liquidValueKrw";
   basisDate: string;
   isUpdating?: boolean;
 }) {
@@ -30,14 +32,13 @@ export const TimelineChart = memo(function TimelineChart({
   const bottomPadding = 24;
   const chartBottom = height - bottomPadding;
   const chartData = useMemo(() => {
-    const rawMaxValue = Math.max(1, ...points.flatMap((point) => [point.totalValueKrw, point.liquidValueKrw]));
-    const yTicks = timelineChartYAxisTicks(rawMaxValue);
-    const maxValue = yTicks[yTicks.length - 1]?.value ?? rawMaxValue;
+    const yTicks = timelineChartYAxisTicks(points.map((point) => point[figure]));
+    const minValue = yTicks[0];
+    const maxValue = yTicks[yTicks.length - 1];
     const xStep = points.length > 1 ? (width - leftPadding - rightPadding) / (points.length - 1) : 0;
     const toX = (index: number) => (points.length > 1 ? leftPadding + index * xStep : (leftPadding + width - rightPadding) / 2);
-    const toY = (value: number) => chartBottom - (value / maxValue) * (chartBottom - topPadding);
-    const totalPoints = points.map((point, index) => [toX(index), toY(point.totalValueKrw)]);
-    const liquidPoints = points.map((point, index) => [toX(index), toY(point.liquidValueKrw)]);
+    const toY = (value: number) => chartBottom - ((value - minValue) / (maxValue - minValue)) * (chartBottom - topPadding);
+    const linePoints = points.map((point, index) => [toX(index), toY(point[figure])]);
 
     const todayIndex = points.filter((point) => point.date <= today).length - 1;
     const hasFuture = todayIndex >= 0 && todayIndex < points.length - 1;
@@ -49,19 +50,14 @@ export const TimelineChart = memo(function TimelineChart({
       xStep,
       toX,
       toY,
-      totalLine: toLine(totalPoints.slice(0, pastEnd)),
-      liquidLine: toLine(liquidPoints.slice(0, pastEnd)),
-      futureTotalLine: hasFuture ? toLine(totalPoints.slice(todayIndex)) : "",
-      futureLiquidLine: hasFuture ? toLine(liquidPoints.slice(todayIndex)) : "",
+      line: toLine(linePoints.slice(0, pastEnd)),
+      futureLine: hasFuture ? toLine(linePoints.slice(todayIndex)) : "",
       todayX: hasFuture ? toX(todayIndex) : null,
-      totalArea: areaPoints(totalPoints.slice(0, pastEnd), chartBottom),
-      liquidArea: areaPoints(liquidPoints.slice(0, pastEnd), chartBottom),
       legendPoint: points.filter((point) => point.date <= basisDate).at(-1) ?? points[points.length - 1],
       axisPoints: chartAxisPoints(points)
     };
-  }, [chartBottom, leftPadding, rightPadding, topPadding, width, points, basisDate]);
-  const { yTicks, xStep, toX, toY, totalLine, liquidLine, futureTotalLine, futureLiquidLine, todayX, totalArea, liquidArea, legendPoint, axisPoints } =
-    chartData;
+  }, [chartBottom, leftPadding, rightPadding, topPadding, width, points, figure, basisDate]);
+  const { yTicks, xStep, toX, toY, line, futureLine, todayX, legendPoint, axisPoints } = chartData;
   const activePoint = activeIndex === null ? null : points[activeIndex];
   const activeX = activeIndex === null ? 0 : toX(activeIndex);
   const labelX = activeX > width / 2 ? activeX - 120 : activeX + 8;
@@ -128,34 +124,20 @@ export const TimelineChart = memo(function TimelineChart({
           if (document.activeElement !== chartRef.current) setActiveIndex(null);
         }}
       >
-        <defs>
-          <linearGradient id="totalAreaGradient" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="var(--chart-1)" stopOpacity="0.13" />
-            <stop offset="100%" stopColor="var(--chart-1)" stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id="liquidAreaGradient" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="var(--chart-2)" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="var(--chart-2)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
         <g className="chartGrid">
           {yTicks.map((tick, index) => (
-            <g className="chartYAxisTick" key={`${tick.value}-${index}`}>
-              <line x1={leftPadding} x2={width - rightPadding} y1={toY(tick.value)} y2={toY(tick.value)} />
-              <text x="4" y={toY(tick.value)} dominantBaseline="middle">
-                {formatAxisKrw(tick.value)}
+            <g className="chartYAxisTick" key={`${tick}-${index}`}>
+              <line x1={leftPadding} x2={width - rightPadding} y1={toY(tick)} y2={toY(tick)} />
+              <text x="4" y={toY(tick)} dominantBaseline="middle">
+                {formatAxisKrw(tick)}
               </text>
             </g>
           ))}
         </g>
-        {points.length > 1 && <polygon points={totalArea} className="totalArea" />}
-        {points.length > 1 && <polygon points={liquidArea} className="liquidArea" />}
-        <polyline points={totalLine} className="totalLine" vectorEffect="non-scaling-stroke" />
-        <polyline points={liquidLine} className="liquidLine" vectorEffect="non-scaling-stroke" />
+        <polyline points={line} className="totalLine" vectorEffect="non-scaling-stroke" />
         {todayX !== null && (
           <g className="chartFuture">
-            <polyline points={futureTotalLine} className="totalLine" vectorEffect="non-scaling-stroke" />
-            <polyline points={futureLiquidLine} className="liquidLine" vectorEffect="non-scaling-stroke" />
+            <polyline points={futureLine} className="totalLine" vectorEffect="non-scaling-stroke" />
             <line x1={todayX} x2={todayX} y1={topPadding} y2={chartBottom} vectorEffect="non-scaling-stroke" />
             <text x={todayX} y={topPadding - 5} textAnchor="middle">
               오늘
@@ -164,13 +146,12 @@ export const TimelineChart = memo(function TimelineChart({
         )}
         {markerIndexes.map((index) => {
           const point = points[index];
-          return <circle className="chartMarker" key={point.date} cx={toX(index)} cy={toY(point.liquidValueKrw)} r="1.7" />;
+          return <circle className="chartMarker" key={point.date} cx={toX(index)} cy={toY(point[figure])} r="1.7" />;
         })}
         {activePoint && (
           <g className="chartTooltip">
             <line x1={activeX} x2={activeX} y1={topPadding} y2={chartBottom} vectorEffect="non-scaling-stroke" />
-            <circle className="activeTotalPoint" cx={activeX} cy={toY(activePoint.totalValueKrw)} r="4.2" />
-            <circle className="activeLiquidPoint" cx={activeX} cy={toY(activePoint.liquidValueKrw)} r="4.2" />
+            <circle className="activeTotalPoint" cx={activeX} cy={toY(activePoint[figure])} r="4.2" />
             <rect x={labelX} y="12" width="112" height="72" rx="8" />
             <text className="tooltipDate" x={labelX + 9} y="29">
               {formatDisplayDate(activePoint.date)}
@@ -198,10 +179,10 @@ export const TimelineChart = memo(function TimelineChart({
       <div className="chartLegend">
         <span>{formatDisplayDate(legendPoint.date)} 기준</span>
         <span>
-          <i className="legendTotal" /> 전체 {compactKrw(legendPoint.totalValueKrw)}
+          전체 {compactKrw(legendPoint.totalValueKrw)}
         </span>
         <span>
-          <i className="legendLiquid" /> 현금화 가능 {compactKrw(legendPoint.liquidValueKrw)}
+          현금화 가능 {compactKrw(legendPoint.liquidValueKrw)}
         </span>
         <span>누적 손익 {compactSignedKrw(legendPoint.totalIncomeKrw ?? legendPoint.gainKrw)}</span>
       </div>
@@ -255,12 +236,4 @@ export function visibleTimelineMarkerIndexes(length: number, activeIndex: number
   if (activeIndex !== null) indexes.add(activeIndex);
 
   return [...indexes].sort((a, b) => a - b);
-}
-
-function areaPoints(points: number[][], bottomY: number) {
-  if (points.length === 0) return "";
-
-  const first = points[0];
-  const last = points[points.length - 1];
-  return [`${first[0]},${bottomY}`, ...points.map(([x, y]) => `${x},${y}`), `${last[0]},${bottomY}`].join(" ");
 }
