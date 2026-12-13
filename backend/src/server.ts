@@ -47,7 +47,8 @@ import {
 } from "./db.js";
 import { koreanDateString } from "./date.js";
 import { validationMessage } from "./validation.js";
-import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
+import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdBaseRates, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
+import { buildOverseasTax, type BaseRate } from "./overseasTax.js";
 import type { AssetType, AssetWithAccount, DashboardData } from "./types.js";
 import type { HistoricalValuationData } from "./valuation.js";
 import { buildHoldingHistories, buildProjectionHistory, dayChange, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
@@ -539,6 +540,36 @@ app.get("/api/holdings/history", async (req, res, next) => {
     const { assets, data, startDate } = await valuationFor(targetDate, "all");
     const days = Math.round((Date.parse(targetDate) - Date.parse(startDate)) / 86_400_000) + 1;
     res.json(buildHoldingHistories(assets, targetDate, days, data));
+  } catch (error) {
+    next(error);
+  }
+});
+
+let baseRateCache: { startDate: string; readAt: number; rates: BaseRate[] } | null = null;
+
+/** Published base rates, or the stored market rates of weekdays when they cannot be read. */
+async function loadBaseRates(startDate: string): Promise<{ rates: BaseRate[]; isOfficialRate: boolean }> {
+  if (baseRateCache?.startDate === startDate && Date.now() - baseRateCache.readAt < 3_600_000) return { rates: baseRateCache.rates, isOfficialRate: true };
+  try {
+    const rates = await fetchUsdBaseRates(startDate, today());
+    if (rates.length === 0) throw new Error("매매기준율이 없습니다.");
+    baseRateCache = { startDate, readAt: Date.now(), rates };
+    return { rates, isOfficialRate: true };
+  } catch (error) {
+    console.error("Failed to read the published base rates", error);
+    const stored = await listFxRateHistory("USD", "KRW", startDate, today());
+    const rates = stored.map((item) => ({ date: item.rateDate, rate: item.rate })).filter((item) => new Date(item.date).getUTCDay() % 6 !== 0);
+    return { rates, isOfficialRate: false };
+  }
+}
+
+app.get("/api/tax/overseas", async (req, res, next) => {
+  try {
+    const year = z.coerce.number().int().min(2000).max(2100).parse(req.query.year ?? today().slice(0, 4));
+    const [transactions, assets] = await Promise.all([listTransactions(), listAssets()]);
+    const firstTrade = transactions.filter((item) => item.assetMarket === "us").at(-1)?.transactionDate ?? today();
+    const { rates, isOfficialRate } = await loadBaseRates(firstTrade);
+    res.json({ ...buildOverseasTax(year, today(), transactions, assets, rates), isOfficialRate });
   } catch (error) {
     next(error);
   }

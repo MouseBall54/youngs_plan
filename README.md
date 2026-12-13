@@ -18,7 +18,7 @@ npm run dev
 ```
 
 The backend defaults to `http://localhost:4000`; the frontend defaults to `http://localhost:5173`.
-With `VITE_API_BASE=auto`, the frontend calls port `4000` on the same host used to open the page. This supports both `localhost` on the PC and `http://192.168.0.4:5173` from a phone on the same network.
+With `VITE_API_BASE=auto`, the frontend calls the API on its own port and Vite passes it on to the backend. One port is enough for `localhost` on the PC, `http://192.168.0.4:5173` from a phone on the same network, or a port forwarded by VS Code.
 
 `npm run dev` first stops stale dev processes from this repository on ports `4000`, `5173`, and old fallback `5174`. Vite also uses a strict `5173` port so the phone URL stays stable.
 
@@ -78,6 +78,7 @@ Do not use the existing `MacroX` database as the default for this app. Any old `
 Use the bottom tabs:
 
 - `요약` - total and its trend by day or month, for everything or one asset type picked in the list below it, causes of change, allocation, cash availability, and gains; each opens its details.
+- `인사이트` - capital gains tax on US stocks by person (the first word of the account name) and what selling at a loss would save, best and worst holdings, and monthly trades.
 - `자산` - create, edit, or delete assets; a chart of value against cost with buys, sales and dividends, for all stocks or one.
 - `계좌` - create, edit, or delete accounts. Deleting an account also deletes connected assets.
 

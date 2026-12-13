@@ -8,6 +8,7 @@ import type {
   HistoryPoint,
   HistoryResponse,
   HoldingHistories,
+  OverseasTax,
   PriceRefreshResponse,
   SimulationIncome,
   SimulationIncomeInput,
@@ -17,10 +18,7 @@ import type {
 } from "./types";
 
 const configuredApiBase = import.meta.env.VITE_API_BASE;
-const apiBase =
-  configuredApiBase && configuredApiBase !== "auto"
-    ? configuredApiBase
-    : `${window.location.protocol}//${window.location.hostname}:4000`;
+const apiBase = configuredApiBase && configuredApiBase !== "auto" ? configuredApiBase : "";
 
 export class CashShortageError extends Error {}
 
@@ -38,6 +36,10 @@ export async function fetchScope(date: string, types: AssetType[]): Promise<{ su
 
 export async function fetchHoldingHistories(date: string): Promise<HoldingHistories> {
   return request(`/api/holdings/history?date=${encodeURIComponent(date)}`);
+}
+
+export async function fetchOverseasTax(year: string): Promise<OverseasTax> {
+  return request(`/api/tax/overseas?year=${year}`);
 }
 
 export async function fetchStockPrices(ticker: string): Promise<StockPrice[]> {

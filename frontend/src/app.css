@@ -2310,3 +2310,123 @@ button[aria-label="달력 열기"]::after {
     transform: translateY(16px);
   }
 }
+
+/* ---------- Overseas stock tax ---------- */
+
+.taxPeople {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: 24px;
+}
+
+.taxPerson {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.taxHead,
+.taxSteps > div,
+.taxCandidates li,
+.taxSales li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.taxHead p {
+  display: grid;
+  justify-items: end;
+}
+
+.taxHead strong {
+  font-size: 24px;
+}
+
+.taxHead span,
+.taxSteps dt,
+.taxPanel small,
+.taxPanel details p,
+.taxNote,
+.taxBasis {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.taxSteps {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.taxSteps dd {
+  margin: 0;
+  text-align: right;
+}
+
+.taxSteps .taxOver {
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
+  font-weight: 700;
+}
+
+.taxPanel dd small,
+.taxCandidates small,
+.taxSales small {
+  display: block;
+  font-weight: 400;
+}
+
+.taxPanel summary {
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.taxPanel details p {
+  margin: 0 0 10px;
+}
+
+.taxCandidates,
+.taxSales {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.taxCandidates li,
+.taxSales li {
+  padding: 10px 0;
+}
+
+.taxCandidates li > span:first-child,
+.taxSales li > span {
+  min-width: 0;
+}
+
+.taxSales b {
+  flex: none;
+}
+
+.taxAmount {
+  white-space: nowrap;
+}
+
+.taxQuantity {
+  display: grid;
+  flex: 0 0 112px;
+  gap: 4px;
+  text-align: right;
+}
+
+.taxBasis ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.taxWarning {
+  color: var(--color-text-warning);
+}
