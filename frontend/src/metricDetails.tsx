@@ -1,4 +1,4 @@
-import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
+import { addAmounts, assetAmounts, breakdownAmounts, buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown, realizedAmounts } from "./currencySummary";
 import {
   groupedDividendIncomeRows,
   groupedUnrealizedGainRows,
@@ -62,11 +62,16 @@ export function buildSummaryMetricDetails(summary: Summary, transactions: AssetT
   const dividendTransactions = transactionsToDate.filter((transaction) => transaction.dividendIncomeKrw !== 0);
   const unrealizedCurrencyBreakdown = buildOverviewCurrencyBreakdown(summary.assets, summary.totalValueKrw, summary.totalCostKrw);
   const realizedCurrencyBreakdown = buildRealizedCurrencyBreakdown(transactionsToDate);
+  const unrealizedAmounts = breakdownAmounts(unrealizedCurrencyBreakdown, "gain");
+  const unrealizedExchangeGainKrw = unrealizedCurrencyBreakdown.usd.exchangeGainKrw;
+  const realized = realizedAmounts(realizedCurrencyBreakdown);
+  const dividendRows = groupedDividendIncomeDetailRows(dividendTransactions, assets);
 
   details.set("total-cost", {
     key: "total-cost",
     title: "총 원금 구성",
     totalKrw: summary.totalCostKrw,
+    totalAmounts: assetAmounts(assets, "cost"),
     basisDate,
     format: "money",
     rows: assetDetailRows(assets, "cost"),
@@ -77,6 +82,7 @@ export function buildSummaryMetricDetails(summary: Summary, transactions: AssetT
     key: "liquid",
     title: "현금화 가능 내역",
     totalKrw: summary.liquidValueKrw,
+    totalAmounts: assetAmounts(liquidAssets, "value"),
     basisDate,
     format: "money",
     rows: assetDetailRows(liquidAssets, "value"),
@@ -87,6 +93,7 @@ export function buildSummaryMetricDetails(summary: Summary, transactions: AssetT
     key: "locked",
     title: "제한 자산 내역",
     totalKrw: summary.lockedValueKrw,
+    totalAmounts: assetAmounts(lockedAssets, "value"),
     basisDate,
     format: "money",
     rows: assetDetailRows(lockedAssets, "value", lockedAssetMeta),
@@ -105,49 +112,57 @@ export function buildSummaryMetricDetails(summary: Summary, transactions: AssetT
         label: "평가손익",
         meta: "현재 보유 자산의 미실현 손익",
         amountKrw: roundMetricAmount(summary.unrealizedGainKrw),
-        tone: metricTone(summary.unrealizedGainKrw)
+        tone: metricTone(summary.unrealizedGainKrw),
+        native: { amounts: unrealizedAmounts }
       },
       {
         id: "total-income-realized",
         label: "실현손익",
         meta: `${realizedTransactions.length.toLocaleString("ko-KR")}건 거래 기준`,
         amountKrw: roundMetricAmount(summary.realizedGainKrw),
-        tone: metricTone(summary.realizedGainKrw)
+        tone: metricTone(summary.realizedGainKrw),
+        native: { amounts: realized.amounts }
       },
       {
         id: "total-income-dividend",
         label: "배당수익",
         meta: `${dividendTransactions.length.toLocaleString("ko-KR")}건 배당 기준`,
         amountKrw: roundMetricAmount(summary.dividendIncomeKrw),
-        tone: metricTone(summary.dividendIncomeKrw)
+        tone: metricTone(summary.dividendIncomeKrw),
+        native: { amounts: addAmounts(dividendRows.map((row) => row.native?.amounts ?? {})) }
       }
     ],
     emptyText: "표시할 수익 구성 내역이 없습니다.",
-    note: "평가손익, 실현손익, 배당수익을 합산합니다. 이미 판 종목의 손익도 포함합니다."
+    note: "평가손익, 실현손익, 배당수익을 합산합니다. 이미 판 종목의 손익도 포함합니다.",
+    exchangeGainKrw: unrealizedExchangeGainKrw + realized.exchangeGainKrw
   });
   details.set("unrealized", {
     key: "unrealized",
     title: "평가손익 내역",
     totalKrw: summary.unrealizedGainKrw,
+    totalAmounts: unrealizedAmounts,
     basisDate,
     format: "signed",
     rows: groupedUnrealizedGainDetailRows(assets),
     emptyText: "평가손익이 있는 보유 자산이 없습니다.",
     note: "현재 보유 자산별 미실현 손익입니다.",
     summaryItems: unrealizedMetricSummaryItems(summary, unrealizedCurrencyBreakdown),
-    groupRowsByTone: true
+    groupRowsByTone: true,
+    exchangeGainKrw: unrealizedExchangeGainKrw
   });
   details.set("realized", {
     key: "realized",
     title: "실현손익 내역",
     totalKrw: summary.realizedGainKrw,
+    totalAmounts: realized.amounts,
     basisDate,
     format: "signed",
     rows: realizedGainMetricDetailRows(realizedTransactions),
     emptyText: "실현손익이 있는 거래가 없습니다.",
     note: "매도 총액에서 기존 원가를 차감한 실현손익과, 매수에 쓴 외화 현금의 환차익입니다.",
     summaryItems: realizedMetricSummaryItems(realizedCurrencyBreakdown),
-    groupRowsByTone: true
+    groupRowsByTone: true,
+    exchangeGainKrw: realized.exchangeGainKrw
   });
   details.set("dividend", {
     key: "dividend",
@@ -155,7 +170,7 @@ export function buildSummaryMetricDetails(summary: Summary, transactions: AssetT
     totalKrw: summary.dividendIncomeKrw,
     basisDate,
     format: "signed",
-    rows: groupedDividendIncomeDetailRows(dividendTransactions, assets),
+    rows: dividendRows,
     emptyText: "배당수익 거래가 없습니다.",
     note: "기준일까지 반영된 배당 거래입니다.",
     groupRowsByTone: true
@@ -339,25 +354,34 @@ function assetDetailRows(
     .map((asset) => ({
       id: `${amountType}-${asset.id}`,
       label: asset.name,
+      ticker: asset.ticker,
       meta: metaFormatter(asset),
       amountKrw: roundMetricAmount(metricAssetAmount(asset, amountType)),
       rateText: amountType === "gain" ? formatPercent(asset.gainRate) : undefined,
-      tone: amountType === "gain" ? metricTone(asset.gainKrw) : undefined
+      tone: amountType === "gain" ? metricTone(asset.gainKrw) : undefined,
+      native: { amounts: assetAmounts([asset], amountType) }
     }));
 }
 
 function groupedUnrealizedGainDetailRows(assets: AssetValuation[]): MetricDetailRow[] {
   return groupedUnrealizedGainRows(assets).map((row) => {
     const tickerText = row.ticker ? ` · ${row.ticker}` : "";
+    const breakdown = buildOverviewCurrencyBreakdown(row.assets);
     const countText = row.count > 1 ? ` · ${row.count.toLocaleString("ko-KR")}건 합산` : "";
 
     return {
       id: `unrealized-${row.key}`,
       label: row.label,
+      ticker: row.ticker,
       meta: `${row.accountName} · ${assetLabels[row.type]}${tickerText}${countText}`,
       amountKrw: roundMetricAmount(row.amountKrw),
       rateText: formatPercent(row.gainRate),
-      tone: metricTone(row.amountKrw)
+      tone: metricTone(row.amountKrw),
+      native: {
+        amounts: breakdownAmounts(breakdown, "gain"),
+        orderKrw: Math.abs(breakdown.krw.gainKrw + breakdown.usd.priceGainKrw),
+        rateText: formatPercent(breakdown.usd.valueKrw !== 0 ? breakdown.usd.gainRateNative : row.gainRate)
+      }
     };
   });
 }
@@ -371,18 +395,20 @@ function cashExchangeDetailRow(row: RealizedGainDetailRow): MetricDetailRow {
     { label: "매수 환율", value: formatFxRate(row.sellFxRateToKrw) },
     { label: "환차익/환차손", value: formatSignedKrw(row.gainKrw), tone: metricTone(row.gainKrw), toneValue: row.gainKrw }
   ];
-  const display = { amountText: formatSignedKrw(row.gainKrw), rateText: formatPercent(row.gainRate), toneValue: row.gainKrw, details };
 
   return {
     id: `realized-${row.id}`,
     label: `${row.label} 매수에 쓴 현금`,
+    ticker: row.ticker,
     meta: `${formatDisplayDate(row.transactionDate)} · ${row.accountName} · 환차익`,
-    currency: row.currency,
     amountKrw: roundMetricAmount(row.gainKrw),
-    rateText: display.rateText,
+    rateText: formatPercent(row.gainRate),
     tone: metricTone(row.gainKrw),
     details,
-    displayByCurrency: { krw: display, native: display }
+    native: {
+      amounts: row.currency === "USD" ? { ...(row.gainNative !== 0 && { usd: row.gainNative }), krw: row.exchangeGainKrw } : { krw: row.gainKrw },
+      rateText: formatPercent(row.gainRate)
+    }
   };
 }
 
@@ -438,25 +464,16 @@ function realizedGainMetricDetailRows(transactions: AssetTransaction[]): MetricD
     return {
       id: `realized-${row.id}`,
       label: row.label,
+      ticker: row.ticker,
       meta: `${formatDisplayDate(row.transactionDate)} · ${row.accountName}${tickerText} · ${row.currency} 매도 ${quantityText}`,
-      currency: row.currency,
       amountKrw: roundMetricAmount(row.gainKrw),
       rateText: formatPercent(row.gainRate),
       tone: metricTone(row.gainKrw),
       details: krwDetails,
-      displayByCurrency: {
-        krw: {
-          amountText: formatSignedKrw(row.gainKrw),
-          rateText: formatPercent(row.gainRate),
-          toneValue: row.gainKrw,
-          details: krwDetails
-        },
-        native: {
-          amountText: isUsd ? formatSignedUsd(row.gainNative) : formatSignedKrw(row.gainKrw),
-          rateText: formatPercent(isUsd ? row.nativeGainRate : row.gainRate),
-          toneValue: isUsd ? row.gainNative : row.gainKrw,
-          details: nativeDetails
-        }
+      native: {
+        amounts: isUsd ? { usd: row.gainNative } : { krw: row.gainKrw },
+        rateText: formatPercent(isUsd ? row.nativeGainRate : row.gainRate),
+        details: nativeDetails
       }
     };
   });
@@ -466,9 +483,11 @@ function groupedDividendIncomeDetailRows(transactions: AssetTransaction[], asset
   return groupedDividendIncomeRows(transactions, assets).map((row) => ({
     id: `dividend-${row.key}`,
     label: row.label,
+    ticker: row.ticker,
     meta: `${row.accountName} · ${row.count.toLocaleString("ko-KR")}건 · ${formatMetricDateRange(row.firstDate, row.lastDate)}`,
     amountKrw: roundMetricAmount(row.amountKrw),
-    tone: metricTone(row.amountKrw)
+    tone: metricTone(row.amountKrw),
+    native: { amounts: row.amountUsd === null ? { krw: row.amountKrw } : { usd: row.amountUsd } }
   }));
 }
 

@@ -2,9 +2,13 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Fragment, ReactNode, useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import type { MetricDetail, MetricDetailFormat, MetricDetailRow, MetricTile, MetricTone, RealizedGainCurrencyView } from "./model";
-import { Segmented } from "./ui";
+import { CurrencyAmount } from "./CurrencyAmount";
+import { addAmounts, type CurrencyAmounts } from "./currencySummary";
+import { StockButton } from "./StockChart";
+import { FoldedName } from "./AssetLists";
+import { DetailViewControl, Segmented, useDetailView } from "./ui";
 import { formatMetricDetailAmount, metricDetailRowClass } from "./metricDetails";
-import { formatDisplayDate, formatSignedKrw, formatSignedUsd, gainClass } from "./format";
+import { formatDisplayDate, formatSignedKrw, gainClass } from "./format";
 
 function Metric({
   title,
@@ -118,15 +122,15 @@ function MetricDetailPanel({
   id?: string;
   detail: MetricDetail;
   views?: Record<string, string>;
-  currencyView?: RealizedGainCurrencyView | null;
+  currencyView: RealizedGainCurrencyView | null;
   onSelectView: (metricKey: string) => void;
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLElement | null>(null);
-  const realizedGainCurrencyView = currencyView ?? "krw";
   const sumKrw = detail.rows.reduce((sum, row) => sum + row.amountKrw, 0);
-  const isRealizedDetail = detail.key === "realized";
-  const rowSections = metricDetailRowSections(detail, isRealizedDetail ? realizedGainCurrencyView : null);
+  const isNative = currencyView === "native";
+  const rowSections = metricDetailRowSections(detail, currencyView);
+  const [detailView, setDetailView] = useDetailView();
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -153,8 +157,8 @@ function MetricDetailPanel({
           {detail.note && <small>{detail.note}</small>}
         </div>
         <div>
-          <b className={detail.format === "signed" ? gainClass(detail.totalKrw) : ""}>
-            {metricDetailTotalText(detail, isRealizedDetail ? realizedGainCurrencyView : null)}
+          <b className={detail.format === "signed" && !isNative ? gainClass(detail.totalKrw) : ""}>
+            <MetricDetailAmount rows={detail.rows} totalKrw={detail.totalKrw} totalAmounts={detail.totalAmounts} format={detail.format} currencyView={currencyView} />
           </b>
           <IconButton label="상세 내역 닫기" icon={<X size={16} />} variant="ghost" onClick={onClose} />
         </div>
@@ -171,13 +175,9 @@ function MetricDetailPanel({
         </dl>
       )}
 
-      {isRealizedDetail && (
-        <div className="metricDetailCurrencyNote" aria-label="실현손익 표시 기준">
-          <small>
-            {realizedGainCurrencyView === "native"
-              ? "메인 통화별 보기 기준입니다. USD 거래는 달러 기준, 원화 거래는 원화 기준으로 표시합니다."
-              : "메인 원화 보기 기준입니다. USD 거래는 가격 차익/차손과 환차익/환차손을 함께 표시합니다."}
-          </small>
+      {isNative && Boolean(detail.exchangeGainKrw) && (
+        <div className="metricDetailCurrencyNote">
+          <small>환율 손익 {formatSignedKrw(detail.exchangeGainKrw ?? 0)}은 통화별 금액에 넣지 않았습니다. 원화로 환산한 합계는 {formatSignedKrw(detail.totalKrw)}입니다.</small>
         </div>
       )}
 
@@ -185,24 +185,26 @@ function MetricDetailPanel({
         <span className="emptyText">{detail.emptyText}</span>
       ) : (
         <>
-          <div className="metricDetailList" role="region" aria-label={`${detail.title} 목록`} tabIndex={0}>
+          {detail.rows.some((row) => row.details) && <DetailViewControl value={detailView} onChange={setDetailView} />}
+          <div className="metricDetailList" role="region" aria-label={`${detail.title} 목록`}>
             {rowSections.map((section) => (
               <div className="metricDetailSection" key={section.key}>
                 {section.label && (
                   <div className={`metricDetailSectionHeader ${section.tone}`}>
                     <span>{section.label}</span>
                     <b>
-                      {metricDetailSectionTotalText(section.rows, detail, isRealizedDetail ? realizedGainCurrencyView : null)} ·{" "}
+                      <MetricDetailAmount rows={section.rows} totalKrw={section.totalKrw} format={detail.format} currencyView={currencyView} /> ·{" "}
                       {section.rows.length.toLocaleString("ko-KR")}개
                     </b>
                   </div>
                 )}
                 {section.rows.map((row) => (
                   <MetricDetailRowItem
-                    key={row.id}
+                    key={`${row.id}:${detailView}`}
                     row={row}
+                    isDetailed={detailView === "detail"}
                     format={detail.format}
-                    currencyView={isRealizedDetail ? realizedGainCurrencyView : null}
+                    currencyView={currencyView}
                   />
                 ))}
               </div>
@@ -210,8 +212,8 @@ function MetricDetailPanel({
           </div>
           <div className="metricDetailFooter">
             <span>상세 합계</span>
-            <b className={detail.format === "signed" ? gainClass(sumKrw) : ""}>
-              {metricDetailTotalText(detail, isRealizedDetail ? realizedGainCurrencyView : null)}
+            <b className={detail.format === "signed" && !isNative ? gainClass(sumKrw) : ""}>
+              <MetricDetailAmount rows={detail.rows} totalKrw={detail.totalKrw} totalAmounts={detail.totalAmounts} format={detail.format} currencyView={currencyView} />
             </b>
           </div>
         </>
@@ -222,29 +224,36 @@ function MetricDetailPanel({
 
 function MetricDetailRowItem({
   row,
+  isDetailed,
   format,
   currencyView
 }: {
   row: MetricDetailRow;
+  isDetailed: boolean;
   format: MetricDetailFormat;
   currencyView: RealizedGainCurrencyView | null;
 }) {
-  const display = currencyView ? row.displayByCurrency?.[currencyView] : null;
+  const display = currencyView === "native" ? row.native : undefined;
   const details = display?.details ?? row.details;
-  const amountClass = display ? gainClass(display.toneValue) : metricDetailRowClass(row, format);
+  const amountClass = format === "signed" && display ? gainClass(metricDetailRowToneValue(row, currencyView)) : metricDetailRowClass(row, format);
   const rateText = display?.rateText ?? row.rateText;
 
-  return (
-    <div className="metricDetailItem">
-      <span>
-        <strong>{row.label}</strong>
-        <small>{row.meta}</small>
-      </span>
-      <div>
-        <b className={amountClass}>{display?.amountText ?? formatMetricDetailAmount(row.amountKrw, format)}</b>
-        {rateText && <em className={amountClass}>{rateText}</em>}
-      </div>
-      {details && (
+  const tickers = row.ticker ? [row.ticker.toUpperCase()] : [];
+  const amount = <MetricDetailAmount rows={[row]} totalKrw={row.amountKrw} format={format} currencyView={currencyView} />;
+
+  if (details) {
+    return (
+      <details className="assetItem foldedRow" open={isDetailed}>
+        <summary>
+          <span>
+            <FoldedName name={row.label} tickers={tickers} />
+            <small>{row.meta}</small>
+          </span>
+          <span>
+            <b className={amountClass}>{amount}</b>
+            {rateText && <small className={amountClass}>{rateText}</small>}
+          </span>
+        </summary>
         <dl className="metricDetailBreakdown">
           {details.map((item) => (
             <div key={`${row.id}-${currencyView ?? "default"}-${item.label}`}>
@@ -255,7 +264,22 @@ function MetricDetailRowItem({
             </div>
           ))}
         </dl>
-      )}
+      </details>
+    );
+  }
+
+  return (
+    <div className="metricDetailItem">
+      <span>
+        <StockButton className="stockName" name={row.label} tickers={tickers}>
+          <strong>{row.label}</strong>
+        </StockButton>
+        <small>{row.meta}</small>
+      </span>
+      <div>
+        <b className={amountClass}>{amount}</b>
+        {rateText && <em className={amountClass}>{rateText}</em>}
+      </div>
     </div>
   );
 }
@@ -265,10 +289,12 @@ function metricDetailRowSections(detail: MetricDetail, currencyView: RealizedGai
     return [{ key: "all", label: "", tone: "neutral", rows: detail.rows, totalKrw: detail.rows.reduce((sum, row) => sum + row.amountKrw, 0) }];
   }
 
+  const rows =
+    currencyView === "native" ? [...detail.rows].sort((a, b) => (b.native?.orderKrw ?? 0) - (a.native?.orderKrw ?? 0)) : detail.rows;
   const sections = [
-    { key: "positive", label: "수익 합계", tone: "positive", rows: detail.rows.filter((row) => metricDetailRowToneValue(row, currencyView) > 0) },
-    { key: "negative", label: "손실 합계", tone: "negative", rows: detail.rows.filter((row) => metricDetailRowToneValue(row, currencyView) < 0) },
-    { key: "neutral", label: "변동 없음", tone: "neutral", rows: detail.rows.filter((row) => metricDetailRowToneValue(row, currencyView) === 0) }
+    { key: "positive", label: "수익 합계", tone: "positive", rows: rows.filter((row) => metricDetailRowToneValue(row, currencyView) > 0) },
+    { key: "negative", label: "손실 합계", tone: "negative", rows: rows.filter((row) => metricDetailRowToneValue(row, currencyView) < 0) },
+    { key: "neutral", label: "변동 없음", tone: "neutral", rows: rows.filter((row) => metricDetailRowToneValue(row, currencyView) === 0) }
   ];
 
   return sections
@@ -280,46 +306,23 @@ function metricDetailRowSections(detail: MetricDetail, currencyView: RealizedGai
 }
 
 function metricDetailRowToneValue(row: MetricDetailRow, currencyView: RealizedGainCurrencyView | null) {
-  return currencyView === "native" ? row.displayByCurrency?.native?.toneValue ?? row.amountKrw : row.amountKrw;
+  const native = currencyView === "native" ? row.native?.amounts : undefined;
+  return native ? native.krw || native.usd || 0 : row.amountKrw;
 }
 
-function metricDetailTotalText(detail: MetricDetail, currencyView: RealizedGainCurrencyView | null) {
-  if (detail.key === "realized" && currencyView === "native") {
-    return formatRealizedNativeTotal(detail.rows);
-  }
-
-  return formatMetricDetailAmount(detail.totalKrw, detail.format);
-}
-
-function metricDetailSectionTotalText(rows: MetricDetailRow[], detail: MetricDetail, currencyView: RealizedGainCurrencyView | null) {
-  if (detail.key === "realized" && currencyView === "native") {
-    return formatRealizedNativeTotal(rows);
-  }
-
-  const totalKrw = rows.reduce((sum, row) => sum + row.amountKrw, 0);
-  return formatMetricDetailAmount(totalKrw, detail.format);
-}
-
-function formatRealizedNativeTotal(rows: MetricDetailRow[]) {
-  const totals = rows.reduce(
-    (acc, row) => {
-      if (row.currency === "USD") {
-        acc.usd += row.displayByCurrency?.native?.toneValue ?? 0;
-      } else {
-        acc.krw += row.amountKrw;
-      }
-      return acc;
-    },
-    { usd: 0, krw: 0 }
-  );
-
-  if (totals.usd !== 0 && totals.krw !== 0) {
-    return `USD ${formatSignedUsd(totals.usd)} · KRW ${formatSignedKrw(totals.krw)}`;
-  }
-
-  if (totals.usd !== 0) {
-    return `USD ${formatSignedUsd(totals.usd)}`;
-  }
-
-  return `KRW ${formatSignedKrw(totals.krw)}`;
+function MetricDetailAmount({
+  rows,
+  totalKrw,
+  totalAmounts = addAmounts(rows.map((row) => row.native?.amounts ?? { krw: row.amountKrw })),
+  format,
+  currencyView
+}: {
+  rows: MetricDetailRow[];
+  totalKrw: number;
+  totalAmounts?: CurrencyAmounts;
+  format: MetricDetailFormat;
+  currencyView: RealizedGainCurrencyView | null;
+}) {
+  if (currencyView !== "native") return formatMetricDetailAmount(totalKrw, format);
+  return <CurrencyAmount amounts={totalAmounts} signed={format === "signed"} isExact />;
 }

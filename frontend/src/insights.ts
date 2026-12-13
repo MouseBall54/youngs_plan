@@ -1,4 +1,4 @@
-import type { AssetTransaction, AssetType, AssetValuation, HistoryPoint, Summary, TransactionType } from "./types";
+import type { AssetTransaction, AssetType, AssetValuation, DayChange, HistoryPoint, Summary, TransactionType } from "./types";
 import type {
   CashFlowInsight,
   CashFlowMonthReport,
@@ -8,16 +8,15 @@ import type {
   PerformanceRow,
   TransactionFlowSummary
 } from "./InsightsView";
-import { isZeroQuantityTrade } from "./AssetLists";
-import { assetDetailItems } from "./Allocation";
-import { isInternalCashMove, compactKrw, compactSignedKrw, formatDisplayDate, nativeTransactionAmount, shiftDate } from "./format";
-import { roundNumber } from "./assetRows";
+import { isInternalCashMove, isZeroQuantityTrade, compactKrw, compactSignedKrw, formatDisplayDate, nativeTransactionAmount, shiftDate } from "./format";
+import { assetDetailItems, assetTickers, companyRows, roundNumber } from "./assetRows";
 
-export function performanceRows(assets: AssetValuation[], direction: "top" | "bottom"): PerformanceRow[] {
+export function performanceRows(assets: AssetValuation[], direction: "top" | "bottom", isMerged: boolean): PerformanceRow[] {
   const rows = assetDetailItems(
     assets.filter((asset) => asset.valueKrw > 0 && asset.costKrw > 0),
-    assets.reduce((sum, asset) => sum + Math.max(0, asset.valueKrw), 0),
-    assets.reduce((sum, asset) => sum + Math.max(0, asset.valueKrw), 0)
+    0,
+    0,
+    isMerged
   ).filter((asset) => asset.gainRate !== null && (direction === "top" ? asset.gainRate > 0 : asset.gainRate < 0));
 
   return rows
@@ -26,10 +25,33 @@ export function performanceRows(assets: AssetValuation[], direction: "top" | "bo
     .map((asset) => ({
       key: asset.key,
       label: asset.name,
+      detail: [asset.accounts.length > 1 ? `계좌 ${asset.accounts.length}개` : asset.accounts[0].name, asset.tickers.join(", ")].filter(Boolean).join(" · "),
+      tickers: asset.tickers,
+      accountId: asset.accounts.length === 1 ? asset.accounts[0].id : undefined,
       valueKrw: asset.valueKrw,
       gainKrw: asset.gainKrw,
       gainRate: asset.gainRate
     }));
+}
+
+/** Movers come per ticker; the share classes of one company are one mover. */
+export function mergedMovers(movers: DayChange["movers"], assets: AssetValuation[]) {
+  const changeByTicker = new Map(movers.map((mover) => [mover.key.slice(mover.key.indexOf(":") + 1), mover]));
+  return companyRows(assets.filter((asset) => asset.ticker && changeByTicker.has(asset.ticker.toUpperCase())))
+    .map((row) => {
+      const tickers = assetTickers(row.positions);
+      const changeKrw = tickers.reduce((sum, ticker) => sum + changeByTicker.get(ticker)!.changeKrw, 0);
+      return {
+        key: changeByTicker.get(tickers[0])!.key,
+        name: row.name,
+        changeKrw,
+        rate: roundNumber((changeKrw / (row.valueKrw - changeKrw)) * 100, 1),
+        // The change is a price move at today's exchange rate, so dividing by that rate gives the dollars back.
+        changeUsd: row.currency === "USD" ? changeKrw / row.fxRateToKrw : null,
+        tickers
+      };
+    })
+    .sort((a, b) => Math.abs(b.changeKrw) - Math.abs(a.changeKrw));
 }
 
 export const investmentTypes: AssetType[] = ["stock", "dividend", "bond"];

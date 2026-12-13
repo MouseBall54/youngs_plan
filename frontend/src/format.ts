@@ -53,6 +53,13 @@ export const rangeLabels: Record<string, string> = {
   all: "전체"
 };
 
+/** Whether one stock held in several accounts is one row or one per account. */
+export const mergeViews = ["merged", "split"] as const;
+
+export type MergeView = (typeof mergeViews)[number];
+
+export const mergeViewLabels: Record<MergeView, string> = { merged: "종목 합산", split: "계좌 구분" };
+
 export const defaultHistoryRange = "1y";
 
 export const historyCacheKey = (date: string, range: string) => `${date}:${range}`;
@@ -129,6 +136,10 @@ export function isInternalCashMove(transaction: AssetTransaction) {
 export function transactionLabel(transaction: AssetTransaction) {
   if (isInternalCashMove(transaction)) return transaction.id.startsWith("transfer-") ? "이체" : "환전";
   return transaction.transactionType === "deposit" && (transaction.amount ?? 0) < 0 ? "출금" : transactionLabels[transaction.transactionType];
+}
+
+export function isZeroQuantityTrade(transaction: AssetTransaction) {
+  return (transaction.transactionType === "buy" || transaction.transactionType === "sell") && transaction.quantity === 0;
 }
 
 export function nativeTransactionAmount(transaction: AssetTransaction) {

@@ -1,8 +1,9 @@
-import { ReactNode } from "react";
+import { ReactNode, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import type { ISODateString } from "@astryxdesign/core/Calendar";
 import { DateInput } from "@astryxdesign/core/DateInput";
 import type { InputStatus } from "@astryxdesign/core/Field";
+import { readChoice, writeChoice } from "./storage";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 
 export function errorStatus(message?: string): InputStatus | undefined {
@@ -93,6 +94,24 @@ export function Segmented({
       ))}
     </SegmentedControl>
   );
+}
+
+const detailViews = ["simple", "detail"] as const;
+
+type DetailView = (typeof detailViews)[number];
+
+/** Whether lists show one line per item or everything about it; remembered for all of them. */
+export function useDetailView() {
+  const [view, setView] = useState<DetailView>(() => readChoice("detail-view", detailViews));
+  const change = (next: DetailView) => {
+    setView(next);
+    writeChoice("detail-view", next);
+  };
+  return [view, change] as const;
+}
+
+export function DetailViewControl({ value, onChange }: { value: DetailView; onChange: (value: DetailView) => void }) {
+  return <Segmented label="내역 보기 방식" options={{ simple: "간단히 보기", detail: "상세 보기" }} value={value} onChange={(next) => onChange(next as DetailView)} />;
 }
 
 export function TabButton({ active, icon, label, onClick }: { active: boolean; icon: ReactNode; label: string; onClick: () => void }) {

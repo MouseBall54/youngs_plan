@@ -19,6 +19,7 @@ import {
   getDashboardSnapshot,
   listAssetQuantityHistory,
   listAssetPriceHistory,
+  listTickerPrices,
   listAccounts,
   listAssets,
   listAssetsForHistory,
@@ -691,6 +692,14 @@ app.post("/api/prices/history/refresh", async (req, res, next) => {
     }
 
     res.json({ updatedAt: new Date().toISOString(), startDate: input.startDate, endDate: input.endDate, results, fxResult });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/prices", async (req, res, next) => {
+  try {
+    res.json(await listTickerPrices(z.string().trim().min(1).parse(req.query.ticker)));
   } catch (error) {
     next(error);
   }

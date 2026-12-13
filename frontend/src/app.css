@@ -431,7 +431,7 @@ small.negative {
   content: " ›";
 }
 
-.foldedRow[open] > summary strong {
+.foldedRow[open] > summary :is(strong, span:nth-last-child(2) > small) {
   white-space: normal;
 }
 
@@ -757,9 +757,7 @@ small.negative {
 }
 
 .metricDetailList {
-  max-height: 60vh;
   margin: 12px 0;
-  overflow-y: auto;
 }
 
 .metricDetailSectionHeader {
@@ -778,6 +776,10 @@ small.negative {
   width: 100%;
 }
 
+.foldedRow > .metricDetailBreakdown {
+  padding: 4px 0 16px;
+}
+
 .metricDetailBreakdown dd {
   font-size: var(--font-size-sm);
 }
@@ -787,13 +789,18 @@ small.negative {
   border-top: 1px solid var(--color-border-emphasized);
 }
 
-.allocationCurrencySplitDivider {
+.currencyAmountDivider {
   margin: 0 4px;
   color: var(--color-text-secondary);
 }
 
-.allocationCurrencySplitAmount {
+.currencyAmount > span {
   display: inline-block;
+}
+
+.currencyRates > span {
+  display: block;
+  white-space: nowrap;
 }
 
 .allocationAnalysis {
@@ -1686,7 +1693,7 @@ button[aria-label="달력 열기"]::after {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .assetToolbar > :first-child {
+  .assetToolbar > :is(:first-child, :nth-child(2):last-child) {
     grid-column: 1 / -1;
   }
 
@@ -1707,5 +1714,206 @@ button[aria-label="달력 열기"]::after {
 @media (max-width: 760px) and (pointer: coarse) {
   .headerDate button {
     display: none;
+  }
+}
+
+/* ---------- Stock price chart ---------- */
+
+.stockButton {
+  width: 100%;
+  text-align: left;
+}
+
+.stockButton strong::after {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  background: var(--color-text-secondary);
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v16a2 2 0 0 0 2 2h16'/%3E%3Cpath d='m19 9-5 5-4-4-3 3'/%3E%3C/svg%3E") center / contain no-repeat;
+  vertical-align: -2px;
+}
+
+.foldedName {
+  display: flex;
+  align-items: center;
+}
+
+.foldedName > strong {
+  min-width: 0;
+}
+
+/* Reaches past its line so a finger can hit it without making the row taller. */
+.chartButton {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  margin: -12px -12px -12px -8px;
+  place-items: center;
+  color: var(--color-text-secondary);
+}
+
+/* Only the name is pressed here; the space above and below it makes it big enough to hit. */
+.stockName.stockButton {
+  display: inline-block;
+  width: auto;
+  max-width: 100%;
+  margin-block: -12px;
+  padding-block: 12px;
+}
+
+/* The dialog cuts off what does not fit, so its body has to scroll. */
+.stockDialogBody {
+  min-height: 0;
+  padding-top: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.stockChart {
+  display: grid;
+  gap: 12px;
+}
+
+.stockFigures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.stockFigures small {
+  display: block;
+}
+
+.stockChartWrap svg {
+  display: block;
+  width: 100%;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.stockChartAxis {
+  padding-left: 14%;
+}
+
+.averageCostLine {
+  stroke: var(--color-text-secondary);
+  stroke-dasharray: 3 3;
+}
+
+.tradeMarker {
+  stroke: var(--color-background-surface);
+  stroke-width: 1;
+}
+
+.tradeMarker.buy {
+  fill: var(--chart-2);
+}
+
+.tradeMarker.sell {
+  fill: var(--chart-3);
+}
+
+.tradeMarker.active {
+  stroke: var(--color-text-primary);
+}
+
+.tradeSymbol {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  flex: none;
+}
+
+/* Room for two trades on one day, so the list below does not jump. */
+.stockReadout {
+  min-height: 4.5em;
+  font-size: var(--font-size-sm);
+}
+
+.stockReadout > * {
+  display: block;
+}
+
+.stockTrades h3 {
+  font-size: 14px;
+}
+
+.stockTrades li {
+  border-top: 1px solid var(--color-border);
+}
+
+.stockTrades li > :is(button, div) {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  text-align: left;
+}
+
+.stockTrades li span {
+  min-width: 0;
+}
+
+.stockTrades li span:nth-child(2) {
+  flex: 1 1 0;
+}
+
+.stockTrades li span:nth-child(3) {
+  text-align: right;
+}
+
+.stockTrades li :is(strong, small, b) {
+  display: block;
+}
+
+.soldTotal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 12px 0;
+}
+
+.companyPositions {
+  margin-bottom: 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--color-border);
+}
+
+/* ---------- Moving between tabs ---------- */
+
+/* Named parts stay put while the screen between them changes. */
+.appHeader {
+  view-transition-name: app-header;
+}
+
+.bottomNav {
+  view-transition-name: bottom-nav;
+}
+
+::view-transition-old(root) {
+  animation: 90ms ease-out both tab-leave;
+}
+
+::view-transition-new(root) {
+  animation: 220ms cubic-bezier(0.2, 0, 0, 1) 60ms both tab-enter;
+}
+
+@keyframes tab-leave {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes tab-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
   }
 }

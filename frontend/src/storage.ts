@@ -30,6 +30,24 @@ export function writeScopeStorage(types: AssetType[]) {
   }
 }
 
+/** A remembered either-or choice, such as the currency view. The first option is the default. */
+export function readChoice<T extends string>(key: string, options: readonly [T, T]): T {
+  try {
+    const stored = window.localStorage.getItem(`youngs-plan-${key}`);
+    return options.find((option) => option === stored) ?? options[0];
+  } catch {
+    return options[0];
+  }
+}
+
+export function writeChoice(key: string, value: string) {
+  try {
+    window.localStorage.setItem(`youngs-plan-${key}`, value);
+  } catch {
+    // Only a remembered choice: the screen still changes.
+  }
+}
+
 export function readDashboardStorage(targetDate: string): DashboardData | null {
   if (typeof window === "undefined") return null;
 

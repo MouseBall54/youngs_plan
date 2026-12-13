@@ -1,5 +1,7 @@
-import { Fragment, ReactNode, useState } from "react";
-import { buildOverviewCurrencyBreakdown } from "./currencySummary";
+import { ReactNode, useState } from "react";
+import { CurrencyAmount } from "./CurrencyAmount";
+import { StockButton } from "./StockChart";
+import { assetAmounts, breakdownAmounts, buildOverviewCurrencyBreakdown } from "./currencySummary";
 import type { AssetValuation, BreakdownItem } from "./types";
 import {
   allocationColors,
@@ -9,12 +11,11 @@ import {
   formatPercent,
   formatSignedKrw,
   formatSignedPercent,
-  formatSignedUsd,
   formatUsd,
   gainClass
 } from "./format";
 import type { OverviewCurrencyBreakdown, RealizedGainCurrencyView } from "./model";
-import { aggregateAssetGroup, assetDetailAggregationKey, roundNumber } from "./assetRows";
+import { type AssetDetailItem, assetDetailItems, roundNumber } from "./assetRows";
 
 function AllocationPie({
   items,
@@ -126,7 +127,7 @@ export function AllocationAnalysis({
                   <i style={{ background: color }} />
                   <strong>{labels[item.key] ?? item.label}</strong>
                 </span>
-                <span className="allocationAmount">{allocationBreakdownAmount(groupAssets, item.valueKrw, currencyView)}</span>
+                <span className="allocationAmount">{currencyView === "native" ? <CurrencyAmount amounts={assetAmounts(groupAssets, "value")} /> : formatKrw(item.valueKrw)}</span>
                 <b>{formatPercent(item.share)}</b>
                 <span className="allocationBar" aria-hidden="true">
                   <i style={{ width: `${Math.min(100, item.share)}%`, background: color }} />
@@ -182,8 +183,18 @@ function AllocationDetailList({
   return (
     <div className="allocationDetails">
       {details.map((detail) => {
-        const gainDisplay = allocationDetailGainAmount(detail, currencyView, signedAmountFormatter);
-        const gainTextClass = currencyView === "native" ? "gain" : gainClass(detail.gainKrw);
+        const isNative = currencyView === "native";
+        const amount = (figure: "cost" | "value") =>
+          isNative ? <CurrencyAmount amounts={breakdownAmounts(detail.currencyBreakdown, figure)} /> : amountFormatter(detail[`${figure}Krw`]);
+        const gainDisplay = isNative ? <CurrencyAmount amounts={breakdownAmounts(detail.currencyBreakdown, "gain")} signed /> : signedAmountFormatter(detail.gainKrw);
+        const gainTextClass = isNative ? "gain" : gainClass(detail.gainKrw);
+        const rateDisplay = isNative ? (
+          <b>
+            <CurrencyRates breakdown={detail.currencyBreakdown} />
+          </b>
+        ) : (
+          <b className={gainClass(detail.gainKrw)}>{formatPercent(detail.gainRate)}</b>
+        );
         const rowContent =
           variant === "compact" ? (
             <>
@@ -194,11 +205,11 @@ function AllocationDetailList({
               <span className="allocationDetailStats compact">
                 <span className="allocationValueStat">
                   <em>평가금</em>
-                  <b>{allocationDetailAmount(detail, "value", currencyView, amountFormatter)}</b>
+                  <b>{amount("value")}</b>
                 </span>
                 <span>
                   <em>수익률</em>
-                  <b className={gainClass(detail.gainKrw)}>{formatPercent(detail.gainRate)}</b>
+                  {rateDisplay}
                 </span>
               </span>
             </>
@@ -213,11 +224,11 @@ function AllocationDetailList({
               <span className="allocationDetailStats">
                 <span>
                   <em>원금</em>
-                  <b>{allocationDetailAmount(detail, "cost", currencyView, amountFormatter)}</b>
+                  <b>{amount("cost")}</b>
                 </span>
                 <span>
                   <em>평가</em>
-                  <b>{allocationDetailAmount(detail, "value", currencyView, amountFormatter)}</b>
+                  <b>{amount("value")}</b>
                 </span>
                 <span>
                   <em>손익</em>
@@ -225,16 +236,22 @@ function AllocationDetailList({
                 </span>
                 <span>
                   <em>수익률</em>
-                  <b className={gainClass(detail.gainKrw)}>{formatPercent(detail.gainRate)}</b>
+                  {rateDisplay}
                 </span>
               </span>
             </>
           );
 
         return (
-          <div className="allocationDetailRow" key={detail.key}>
+          <StockButton
+            className="allocationDetailRow"
+            key={detail.key}
+            name={detail.name}
+            tickers={detail.tickers}
+            accountId={detail.accounts.length === 1 ? detail.accounts[0].id : undefined}
+          >
             {rowContent}
-          </div>
+          </StockButton>
         );
       })}
     </div>
@@ -329,18 +346,6 @@ function allocationSubPieSlices(details: AssetDetailItem[]) {
   return rows;
 }
 
-export type AssetDetailItem = {
-  key: string;
-  name: string;
-  costKrw: number;
-  valueKrw: number;
-  gainKrw: number;
-  gainRate: number | null;
-  groupShare: number | null;
-  totalShare: number | null;
-  currencyBreakdown: OverviewCurrencyBreakdown;
-};
-
 function categoryAssetDetails(assets: AssetValuation[], category: string, categoryValueKrw: number) {
   const totalValueKrw = assets.reduce((sum, asset) => sum + Math.max(0, asset.valueKrw), 0);
   return assetDetailItems(
@@ -365,100 +370,20 @@ function accountAssetsForBreakdown(assets: AssetValuation[], accountId: string) 
   return assets.filter((asset) => (asset.accountId === accountId || asset.accountName === accountId) && asset.valueKrw > 0);
 }
 
-export function assetDetailItems(assets: AssetValuation[], groupValueKrw: number, totalValueKrw: number) {
-  const grouped = assets.reduce<Map<string, AssetValuation[]>>((groups, asset) => {
-    const key = assetDetailAggregationKey(asset);
-    groups.set(key, [...(groups.get(key) ?? []), asset]);
-    return groups;
-  }, new Map());
-
-  return Array.from(grouped.entries())
-    .map(([key, group]) => {
-      const asset = aggregateAssetGroup(group);
-      const currencyBreakdown = buildOverviewCurrencyBreakdown(group, asset.valueKrw, asset.costKrw);
-      return {
-        key,
-        name: asset.name,
-        costKrw: asset.costKrw,
-        valueKrw: asset.valueKrw,
-        gainKrw: asset.gainKrw,
-        gainRate: asset.gainRate,
-        groupShare: groupValueKrw > 0 ? roundNumber((asset.valueKrw / groupValueKrw) * 100, 1) : null,
-        totalShare: totalValueKrw > 0 ? roundNumber((asset.valueKrw / totalValueKrw) * 100, 1) : null,
-        currencyBreakdown
-      };
-    })
-    .sort((a, b) => b.valueKrw - a.valueKrw);
-}
-
-type AllocationDetailAmountKind = "cost" | "value";
-
-function allocationBreakdownAmount(assets: AssetValuation[], valueKrw: number, currencyView: RealizedGainCurrencyView) {
-  if (currencyView === "krw") {
-    return formatKrw(valueKrw);
-  }
-
-  const breakdown = buildOverviewCurrencyBreakdown(assets, valueKrw);
-  return formatAllocationCurrencySplitValue(breakdown.krw.valueKrw, breakdown.usd.valueNative);
-}
-
-function allocationDetailAmount(
-  detail: AssetDetailItem,
-  amountKind: AllocationDetailAmountKind,
-  currencyView: RealizedGainCurrencyView,
-  krwFormatter: (value: number) => ReactNode
-) {
-  if (currencyView === "krw") {
-    return krwFormatter(amountKind === "cost" ? detail.costKrw : detail.valueKrw);
-  }
-
-  const breakdown = detail.currencyBreakdown;
-  const krwAmount = amountKind === "cost" ? breakdown.krw.costKrw : breakdown.krw.valueKrw;
-  const usdAmount = amountKind === "cost" ? breakdown.usd.costNative : breakdown.usd.valueNative;
-  return formatAllocationCurrencySplitValue(krwAmount, usdAmount);
-}
-
-function allocationDetailGainAmount(
-  detail: AssetDetailItem,
-  currencyView: RealizedGainCurrencyView,
-  signedKrwFormatter: (value: number) => ReactNode
-) {
-  if (currencyView === "krw") {
-    return signedKrwFormatter(detail.gainKrw);
-  }
-
-  return formatAllocationCurrencySplitGain(detail.currencyBreakdown.krw.gainKrw, detail.currencyBreakdown.usd.gainNative);
-}
-
-function formatAllocationCurrencySplitValue(krwAmount: number, usdAmount: number) {
-  return formatAllocationCurrencySplit([
-    { key: "usd", value: usdAmount, text: formatUsd(usdAmount) },
-    { key: "krw", value: krwAmount, text: compactKrw(krwAmount) }
-  ]);
-}
-
-function formatAllocationCurrencySplitGain(krwGainKrw: number, usdGainNative: number) {
-  return formatAllocationCurrencySplit([
-    { key: "usd", value: usdGainNative, text: formatSignedUsd(usdGainNative), toneValue: usdGainNative },
-    { key: "krw", value: krwGainKrw, text: compactSignedKrw(krwGainKrw), toneValue: krwGainKrw }
-  ]);
-}
-
-function formatAllocationCurrencySplit(
-  rawParts: Array<{ key: string; value: number; text: string; toneValue?: number }>
-) {
-  const parts = rawParts.filter((part) => Math.abs(part.value) > (part.key === "usd" ? 0.005 : 0.5));
-  const visibleParts = parts.length > 0 ? parts : [rawParts.at(-1) ?? { key: "krw", value: 0, text: compactKrw(0) }];
-
+/** Won and dollar returns differ by the exchange rate, so each amount gets the return of its own currency. */
+function CurrencyRates({ breakdown }: { breakdown: OverviewCurrencyBreakdown }) {
+  const { usd, krw } = breakdownAmounts(breakdown, "gain");
+  const rates = [
+    ...(usd === undefined ? [] : [{ symbol: "$", gain: usd, rate: breakdown.usd.gainRateNative }]),
+    ...(krw === undefined ? [] : [{ symbol: "₩", gain: krw, rate: breakdown.krw.gainRate }])
+  ];
   return (
-    <span className="allocationCurrencySplitValue">
-      {visibleParts.map((part, index) => (
-        <Fragment key={part.key}>
-          {index > 0 && <span className="allocationCurrencySplitDivider">·</span>}
-          <span className={`allocationCurrencySplitAmount ${part.toneValue === undefined ? "" : gainClass(part.toneValue)}`.trim()}>
-            {part.text}
-          </span>
-        </Fragment>
+    <span className="currencyRates">
+      {rates.map(({ symbol, gain, rate }) => (
+        <span className={gainClass(gain)} key={symbol}>
+          {rates.length > 1 && <small>{symbol} </small>}
+          {formatSignedPercent(rate)}
+        </span>
       ))}
     </span>
   );
@@ -495,8 +420,14 @@ export function AccountBreakdownList({
                 <i style={{ background: color }} />
                 <strong>{item.label}</strong>
               </span>
-              <span className="allocationAmount">{allocationBreakdownAmount(groupAssets, item.valueKrw, currencyView)}</span>
-              <b className={gainClass(item.gainKrw)}>{formatSignedPercent(item.gainRate)}</b>
+              <span className="allocationAmount">{currencyView === "native" ? <CurrencyAmount amounts={assetAmounts(groupAssets, "value")} /> : formatKrw(item.valueKrw)}</span>
+              {currencyView === "native" ? (
+                <b>
+                  <CurrencyRates breakdown={buildOverviewCurrencyBreakdown(groupAssets)} />
+                </b>
+              ) : (
+                <b className={gainClass(item.gainKrw)}>{formatSignedPercent(item.gainRate)}</b>
+              )}
               <span className="allocationBar" aria-hidden="true">
                 <i style={{ width: `${Math.min(100, item.share)}%`, background: color }} />
               </span>

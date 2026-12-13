@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown, type CurrencyAssetInput } from "./currencySummary";
+import { assetAmounts, buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown, currencyText, type CurrencyAssetInput, realizedAmounts } from "./currencySummary";
 import type { RealizedGainTransactionInput } from "./metricDetailGroups";
 
 function asset(input: Partial<CurrencyAssetInput> & Pick<CurrencyAssetInput, "currency" | "valueKrw" | "costKrw" | "gainKrw">): CurrencyAssetInput {
@@ -139,5 +139,43 @@ describe("realized currency breakdown", () => {
     ]);
 
     expect(breakdown).toMatchObject({ usdGainKrw: 100_000, usdExchangeGainKrw: 100_000, usdPriceGainKrw: 0, usdGainNative: 0, usdCostNative: 0 });
+  });
+});
+
+describe("amounts by currency", () => {
+  const dollars = asset({ currency: "USD", quantity: 10, currentValue: 120, averageCost: 100, valueKrw: 1_560_000, costKrw: 1_700_000, gainKrw: -140_000 });
+  const won = asset({ currency: "KRW", valueKrw: 800_000, costKrw: 1_000_000, gainKrw: -200_000 });
+
+  it("keeps each currency apart and leaves out one that is not held", () => {
+    expect(assetAmounts([dollars, won], "value")).toEqual({ usd: 1_200, krw: 800_000 });
+    expect(assetAmounts([dollars], "gain")).toEqual({ usd: 200 });
+    expect(assetAmounts([won], "cost")).toEqual({ krw: 1_000_000 });
+    expect(assetAmounts([], "value")).toEqual({});
+  });
+
+  it("writes a flat dollar holding as dollars, and drops an empty currency next to another", () => {
+    expect(currencyText({ usd: 0 }, { signed: true })).toBe("$0.00");
+    expect(currencyText({ usd: 200, krw: 0 }, { signed: true })).toBe("+$200.00");
+    expect(currencyText({ usd: 1_200, krw: 800_000 })).toBe("$1,200.00 · 80만");
+    expect(currencyText({ krw: -200_000 }, { signed: true, isExact: true })).toBe("-₩200,000");
+    expect(currencyText({})).toBe("0");
+  });
+
+  it("never adds the won gained on spent dollars to the dollar total", () => {
+    const breakdown = buildRealizedCurrencyBreakdown([
+      realized({ id: "buy", transactionDate: "2026-02-01", transactionType: "buy", currency: "USD", fxRateToKrw: 1_400, quantity: 10, price: 100, amount: 1_000, realizedGainKrw: 100_000 }),
+      realized({
+        id: "sell",
+        transactionDate: "2026-02-01",
+        quantity: 2,
+        price: 50,
+        currency: "USD",
+        fxRateToKrw: 1300,
+        realizedGainKrw: 34_000,
+        lots: [{ quantity: 2, averageCost: 40, purchaseFxRateToKrw: 1200, realizedGainKrw: 34_000 }]
+      })
+    ]);
+
+    expect(realizedAmounts(breakdown)).toEqual({ amounts: { usd: 20, krw: 100_000 }, exchangeGainKrw: 8_000 });
   });
 });

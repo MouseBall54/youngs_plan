@@ -55,6 +55,20 @@ afterAll(async () => {
   await admin.end();
 });
 
+describe("stock prices", () => {
+  it("lists the daily closes of one ticker, oldest first", async () => {
+    const price = (ticker: string, priceDate: string, closePrice: number) =>
+      db.upsertAssetPriceHistory({ market: "us", ticker, priceDate, closePrice, currency: "USD", source: "yahoo" });
+    await price("GOOG", "2026-01-06", 2);
+    await price("GOOG", "2026-01-05", 1);
+    await price("GOOGL", "2026-01-05", 9);
+    expect(await db.listTickerPrices("goog")).toEqual([
+      { date: "2026-01-05", price: 1, currency: "USD" },
+      { date: "2026-01-06", price: 2, currency: "USD" }
+    ]);
+  });
+});
+
 describe("asset transactions", () => {
   it("creates and updates account liquidity restrictions", async () => {
     const account = await db.createAccount({

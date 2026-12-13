@@ -10,6 +10,7 @@ import type {
   PriceRefreshResponse,
   SimulationIncome,
   SimulationIncomeInput,
+  StockPrice,
   Summary,
   TickerSearchResponse
 } from "./types";
@@ -32,6 +33,10 @@ export async function fetchDashboard(date: string): Promise<DashboardData> {
 
 export async function fetchScope(date: string, types: AssetType[]): Promise<{ summary: Summary; history: HistoryPoint[] }> {
   return request(`/api/scope?date=${encodeURIComponent(date)}&types=${types.join(",")}`);
+}
+
+export async function fetchStockPrices(ticker: string): Promise<StockPrice[]> {
+  return request(`/api/prices?ticker=${encodeURIComponent(ticker)}`);
 }
 
 export async function fetchDashboardSnapshot(date: string): Promise<DashboardData | null> {
