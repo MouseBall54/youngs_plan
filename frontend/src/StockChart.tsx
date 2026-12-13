@@ -14,7 +14,7 @@ import type { AssetTransaction, AssetValuation, StockFigures, StockPrice } from 
 import { Segmented } from "./ui";
 
 /** A stock picked somewhere on the screen. One company can have several tickers. */
-export type StockPick = { name: string; tickers: string[]; accountId?: string; range?: Range };
+export type StockPick = { name: string; tickers: string[]; accountId?: string; range?: Range; /** Shown below the chart. */ details?: ReactNode };
 
 type StockData = { assets: AssetValuation[]; transactions: AssetTransaction[] };
 
@@ -37,6 +37,7 @@ export function StockProvider({ assets, transactions, children }: StockData & { 
         {isOpen && pick && (
           <div className="dialogBody">
             <StockChart key={pick.tickers.join()} {...pick} />
+            {pick.details}
           </div>
         )}
       </Dialog>
