@@ -2749,7 +2749,8 @@ button[aria-label="달력 열기"]::after {
   font-weight: 600;
 }
 
-.themeReport :is(li p, .pickReasons dd) {
+.themeReport li p,
+.pickReasons dd {
   margin: 4px 0 0;
   color: var(--color-text-secondary);
   font-size: 14px;
@@ -2766,23 +2767,21 @@ button[aria-label="달력 열기"]::after {
   cursor: pointer;
 }
 
-.themePicks details {
-  border-top: 1px solid var(--color-border);
-}
-
-.themePicks summary {
+.themePicks .stockButton {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  list-style: none;
+  min-height: 44px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
 }
 
-.themePicks summary > span {
+.themePicks .stockButton > span {
   display: grid;
   gap: 2px;
 }
 
-.themePicks summary > span:last-child {
+.themePicks .stockButton > span:last-child {
   flex: none;
   align-content: start;
   text-align: right;

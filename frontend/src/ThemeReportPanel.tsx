@@ -4,7 +4,7 @@ import { Compass } from "lucide-react";
 import { fetchThemeReports } from "./api";
 import { formatNativeAmount } from "./assetRows";
 import { formatDisplayDate, localDateString, marketLabels, shiftDate } from "./format";
-import { StockChart } from "./StockChart";
+import { StockButton } from "./StockChart";
 import type { ThemeReport, ThemePick } from "./types";
 import { PanelTitle } from "./ui";
 
@@ -59,7 +59,7 @@ export function ThemeReportPanel() {
           <h3>5종목</h3>
           <div className="themePicks">
             {report.payload.picks.map((pick) => (
-              <PickDetails key={`${report.week}-${pick.ticker}`} pick={pick} />
+              <Pick key={pick.ticker} pick={pick} />
             ))}
           </div>
           <details>
@@ -80,32 +80,30 @@ export function ThemeReportPanel() {
 
 const localDate = (time: string) => new Date(time).toLocaleDateString("sv-SE");
 
-/** The chart loads once the stock is opened. */
-function PickDetails({ pick }: { pick: ThemePick }) {
-  const [isOpen, setIsOpen] = useState(false);
+/** Opens the same chart as any other stock, with the reasons below it. */
+function Pick({ pick }: { pick: ThemePick }) {
+  const details = (
+    <dl className="pickReasons">
+      <dt>고른 이유</dt>
+      <dd>{pick.reason}</dd>
+      <dt>확인한 숫자</dt>
+      <dd>{pick.evidence}</dd>
+      <dt>가장 큰 위험</dt>
+      <dd>{pick.risk}</dd>
+      <dt>틀렸다고 볼 신호</dt>
+      <dd>{pick.exitSign}</dd>
+    </dl>
+  );
   return (
-    <details onToggle={(event) => setIsOpen(event.currentTarget.open)}>
-      <summary>
-        <span>
-          <strong>{pick.name}</strong>
-          <small>{marketLabels[pick.market]} · {pick.ticker} · {pick.theme}</small>
-        </span>
-        <span>
-          <b>{formatNativeAmount(pick.price, pick.currency)}</b>
-          <small>작성 때 종가</small>
-        </span>
-      </summary>
-      {isOpen && <StockChart name={pick.name} tickers={[pick.ticker]} range="3y" />}
-      <dl className="pickReasons">
-        <dt>고른 이유</dt>
-        <dd>{pick.reason}</dd>
-        <dt>확인한 숫자</dt>
-        <dd>{pick.evidence}</dd>
-        <dt>가장 큰 위험</dt>
-        <dd>{pick.risk}</dd>
-        <dt>틀렸다고 볼 신호</dt>
-        <dd>{pick.exitSign}</dd>
-      </dl>
-    </details>
+    <StockButton name={pick.name} tickers={[pick.ticker]} range="3y" details={details}>
+      <span>
+        <strong>{pick.name}</strong>
+        <small>{marketLabels[pick.market]} · {pick.ticker} · {pick.theme}</small>
+      </span>
+      <span>
+        <b>{formatNativeAmount(pick.price, pick.currency)}</b>
+        <small>작성 때 종가</small>
+      </span>
+    </StockButton>
   );
 }
