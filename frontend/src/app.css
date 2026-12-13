@@ -2109,6 +2109,14 @@ button[aria-label="달력 열기"]::after {
   gap: 8px;
 }
 
+.stockFigures.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.stockFigures dd {
+  word-break: keep-all;
+}
+
 .stockFigures small {
   display: block;
 }
@@ -2727,4 +2735,65 @@ button[aria-label="달력 열기"]::after {
 
 .issueTrade .stockButton {
   min-height: 44px;
+}
+
+/* ---------- Weekly themes ---------- */
+
+.themeReport {
+  display: grid;
+  gap: 12px;
+}
+
+.themeReport .themeHeadline {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.themeReport :is(li p, .pickReasons dd) {
+  margin: 4px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.themeReport li p b {
+  font-size: inherit;
+}
+
+.themeReport summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+}
+
+.themePicks details {
+  border-top: 1px solid var(--color-border);
+}
+
+.themePicks summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  list-style: none;
+}
+
+.themePicks summary > span {
+  display: grid;
+  gap: 2px;
+}
+
+.themePicks summary > span:last-child {
+  flex: none;
+  align-content: start;
+  text-align: right;
+}
+
+.pickReasons {
+  margin: 0 0 12px;
+}
+
+.pickReasons dt {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 700;
 }

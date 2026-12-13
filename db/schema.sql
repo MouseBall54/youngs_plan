@@ -285,3 +285,9 @@ CREATE TABLE IF NOT EXISTS dashboard_snapshots (
 );
 
 CREATE INDEX IF NOT EXISTS dashboard_snapshots_synced_at_idx ON dashboard_snapshots(synced_at DESC);
+
+CREATE TABLE IF NOT EXISTS theme_reports (
+  week date PRIMARY KEY,
+  payload jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

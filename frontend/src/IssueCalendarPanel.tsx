@@ -117,7 +117,7 @@ function Trade({ trade }: { trade: AssetTransaction }) {
   const amount = Math.abs(nativeTransactionAmount(trade));
   return (
     <section className="issueTrade">
-      <StockButton name={name} tickers={trade.ticker ? [trade.ticker.toUpperCase()] : []}>
+      <StockButton name={name} tickers={trade.ticker ? [trade.ticker.toUpperCase()] : []} range="3y">
         <em>{label}</em> <strong>{name}</strong>
       </StockButton>
       <small>{transactionFacts(trade)}</small>
