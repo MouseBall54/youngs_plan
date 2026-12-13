@@ -57,10 +57,10 @@ export function normalizeNumberFields<T extends object>(form: T, labels: Partial
   return { form: next, errors };
 }
 
-type SaleLot = { valuationDate: string; createdAt: string; quantity: number | null; averageCost: number | null; purchaseFxRateToKrw: number };
+export type SaleLot = { valuationDate: string; createdAt: string; quantity: number | null; averageCost: number | null; purchaseFxRateToKrw: number };
 
 /** Same first-in-first-out matching the server applies; null when the lots held on that date cannot cover the sale. */
-export function estimateFifoSale(lots: SaleLot[], sale: { date: string; quantity: number; price: number; fxRateToKrw: number }) {
+export function estimateFifoSale(lots: SaleLot[], sale: { date: string; quantity: number; price: number; fee?: number; fxRateToKrw: number }) {
   let remaining = sale.quantity;
   let costKrw = 0;
 
@@ -73,7 +73,7 @@ export function estimateFifoSale(lots: SaleLot[], sale: { date: string; quantity
   }
   if (remaining > 0.000001) return null;
 
-  const gainKrw = Math.round(sale.quantity * sale.price * sale.fxRateToKrw - costKrw);
+  const gainKrw = Math.round((sale.quantity * sale.price - (sale.fee ?? 0)) * sale.fxRateToKrw - costKrw);
   return { gainKrw, rate: costKrw > 0 ? Math.round((gainKrw / costKrw) * 1000) / 10 : null };
 }
 
@@ -89,4 +89,27 @@ export function purchaseFxRateForLot(
 ) {
   if (lot.currency === form.currency) return lot.purchaseFxRateToKrw;
   return form.currency === "KRW" ? 1 : Number(form.purchaseFxRateToKrw || 1);
+}
+
+/** Open lots as they were before the sale being edited, which gives its own shares back. */
+export function lotsBeforeSale<T extends SaleLot & { id: string }>(open: T[], sold: Array<Omit<SaleLot, "quantity"> & { assetId: string; quantity: number }>): SaleLot[] {
+  const openIds = new Set(open.map((lot) => lot.id));
+  const soldById = new Map(sold.map((lot) => [lot.assetId, lot.quantity]));
+  return [...open.map((lot) => ({ ...lot, quantity: (lot.quantity ?? 0) + (soldById.get(lot.id) ?? 0) })), ...sold.filter((lot) => !openIds.has(lot.assetId))];
+}
+
+/** Shares, average price and cash once a new trade is saved, all in the currency of the trade. */
+export function holdingAfterTrade(
+  mode: "buy" | "sell" | "dividend",
+  held: { quantity: number; averageCost: number } | null,
+  trade: { quantity: number; price: number; amount: number; fee: number },
+  cash: number | null
+) {
+  const heldQuantity = held?.quantity ?? 0;
+  const quantity = mode === "buy" ? heldQuantity + trade.quantity : mode === "sell" ? heldQuantity - trade.quantity : heldQuantity;
+  return {
+    quantity,
+    averageCost: mode === "buy" && quantity > 0 ? (heldQuantity * (held?.averageCost ?? 0) + trade.quantity * trade.price) / quantity : held?.averageCost ?? 0,
+    cash: cash === null ? null : mode === "buy" ? cash - trade.amount - trade.fee : cash + trade.amount - trade.fee
+  };
 }

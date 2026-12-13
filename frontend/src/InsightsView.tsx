@@ -24,11 +24,13 @@ import {
 export function ComparisonDashboardView({
   summary,
   history,
-  transactions
+  transactions,
+  title
 }: {
   summary: Summary | null;
   history: HistoryPoint[];
   transactions: AssetTransaction[];
+  title: string;
 }) {
   const [period, setPeriod] = useState<ChangePeriod>("1m");
   if (!summary) {
@@ -53,7 +55,7 @@ export function ComparisonDashboardView({
   return (
     <section className="insightDashboard">
       <section className="insightPanel">
-        <PanelTitle icon={<Activity />} title="총자산이 왜 달라졌나" detail="입출금, 가격, 환율로 나눈 변화입니다." />
+        <PanelTitle icon={<Activity />} title={`왜 달라졌나 · ${title}`} detail="입출금, 가격, 환율로 나눈 변화입니다." />
         <Segmented label="비교 기간" options={changePeriodLabels} value={period} onChange={(value) => setPeriod(value as ChangePeriod)} />
         {!change || !causes ? (
           <span className="emptyText">비교할 기록이 없습니다.</span>
@@ -81,7 +83,7 @@ export function ComparisonDashboardView({
             <div className="performanceRow">
               <span>
                 <strong>투자 손익</strong>
-                <small>가격·배당과 환율의 합. %는 기간 평균 총자산 대비입니다.</small>
+                <small>가격·배당과 환율의 합. %는 기간 평균 금액 대비입니다.</small>
               </span>
               <span>
                 <b className={gainClass(change.profitKrw)}>{compactSignedKrw(change.profitKrw)}</b>

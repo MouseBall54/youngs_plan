@@ -451,6 +451,43 @@ small.negative {
   font-weight: var(--font-weight-normal);
 }
 
+.accountListPanel > .sectionHeader > div:first-child {
+  flex-basis: 120px;
+}
+
+.cashHistory h3 {
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.cashHistory ul + button {
+  margin-top: 8px;
+}
+
+.cashHistory ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cashHistory li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.cashHistory li > span {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.cashHistory small {
+  color: var(--color-text-secondary);
+}
+
 .foldedRowActions {
   display: flex;
   flex-wrap: wrap;
@@ -511,6 +548,46 @@ small.negative {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin: 8px 0;
+}
+
+.heroReturns dd > small {
+  color: inherit;
+}
+
+.heroReturns dd > small,
+.heroScopes dd > small {
+  display: block;
+  font-weight: 500;
+}
+
+.heroScopes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 0;
+  border-block: 1px solid var(--color-border);
+}
+
+.scopeControl {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.scopeControl [aria-pressed] {
+  border: 1px solid var(--color-border);
+}
+
+.scopeControl [aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.scopeControl > [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .overviewHighlights h2 {
@@ -1142,7 +1219,7 @@ small.negative {
   top: 60px;
   z-index: 4;
   display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
   gap: 8px;
   padding: 8px 0;
   background: var(--color-background-surface);
@@ -1257,10 +1334,6 @@ button[aria-label="달력 열기"]::after {
   font-weight: var(--font-weight-semibold);
 }
 
-.isAssetEdit .formStepHeader > span {
-  display: none;
-}
-
 .formGrid,
 .accountFormGrid,
 .accountCashEditor,
@@ -1312,6 +1385,49 @@ button[aria-label="달력 열기"]::after {
   display: block;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+}
+
+.tradeEntryPanel > .assetForm {
+  margin-top: 16px;
+}
+
+/* Price and quantity side by side, on a phone too. */
+.assetForm .priceQuantityGrid {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+}
+
+.assetForm .priceQuantityGrid > .sellQuantityControl {
+  grid-column: 1 / -1;
+}
+
+.formMore > summary {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  font-weight: var(--font-weight-semibold);
+  list-style: none;
+}
+
+.formMore > summary::-webkit-details-marker {
+  display: none;
+}
+
+.formMore > summary::after {
+  content: "›";
+}
+
+.formMore[open] > summary::after {
+  content: "⌄";
+}
+
+.formMore > summary small {
+  margin-left: auto;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-normal);
 }
 
 .formNotice,
@@ -1568,6 +1684,10 @@ button[aria-label="달력 열기"]::after {
 
   .assetToolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .assetToolbar > :first-child {
+    grid-column: 1 / -1;
   }
 
   .transactionItem {

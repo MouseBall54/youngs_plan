@@ -1,12 +1,15 @@
-import { FormEvent, useEffect, useRef } from "react";
+import { FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Archive, Pencil, Plus, Trash2 } from "lucide-react";
 import type { FieldErrors } from "./assetFormState";
-import { formatDisplayDate, formatKrw, formatUsd } from "./format";
+import { formatNativeAmount } from "./assetRows";
+import { CashFlowForm, type CashFlowKind } from "./CashFlowForm";
+import { formatDisplayDate, formatKrw, formatUsd, nativeTransactionAmount, transactionLabel } from "./format";
 import { type AccountForm, accountIconOptionFor, accountIconOptions, type AccountCashSummary } from "./model";
-import type { Account } from "./types";
+import type { Account, AssetTransaction } from "./types";
 import { DateField, errorStatus, FormError } from "./ui";
 
 export function AccountsView({
@@ -20,6 +23,9 @@ export function AccountsView({
   accountAssetCounts,
   accountValueById,
   accountCashById,
+  transactions,
+  onCashSaved,
+  onDeleteTransaction,
   onFormChange,
   onAdd,
   onCloseForm,
@@ -38,6 +44,9 @@ export function AccountsView({
   accountAssetCounts: Map<string, number>;
   accountValueById: Map<string, number>;
   accountCashById: Map<string, AccountCashSummary>;
+  transactions: AssetTransaction[];
+  onCashSaved: (message: string) => void;
+  onDeleteTransaction: (transaction: AssetTransaction) => void;
   onFormChange: (form: AccountForm) => void;
   onAdd: () => void;
   onCloseForm: () => void;
@@ -48,6 +57,14 @@ export function AccountsView({
 }) {
   const sortedAccounts = [...openAccounts].sort((a, b) => (accountValueById.get(b.id) ?? 0) - (accountValueById.get(a.id) ?? 0));
   const restrictedAccountCount = openAccounts.filter((account) => account.liquidityRestricted).length;
+  const [cashEntry, setCashEntry] = useState<{ kind: CashFlowKind; accountId: string } | null>(null);
+  const isCashDirtyRef = useRef(false);
+
+  function changeCashEntry(next: typeof cashEntry) {
+    if (cashEntry && isCashDirtyRef.current && !window.confirm("입력하던 내용이 사라집니다. 계속할까요?")) return;
+    isCashDirtyRef.current = false;
+    setCashEntry(next);
+  }
 
   return (
     <section className="panel accountListPanel">
@@ -56,8 +73,27 @@ export function AccountsView({
           <h2>계좌 목록</h2>
           <span>{openAccounts.length.toLocaleString("ko-KR")}개 계좌 · 제한 {restrictedAccountCount.toLocaleString("ko-KR")}개</span>
         </div>
+        <Button label="입출금" variant="secondary" onClick={() => changeCashEntry({ kind: "deposit", accountId: "" })} />
         <Button label="계좌 등록" variant="primary" icon={<Plus size={17} />} onClick={onAdd} />
       </div>
+      {cashEntry && (
+        <CashEntryPanel key={`${cashEntry.accountId}-${cashEntry.kind}`} onClose={() => changeCashEntry(null)}>
+          <CashFlowForm
+            accounts={openAccounts}
+            cashByAccount={accountCashById}
+            initialKind={cashEntry.kind}
+            initialAccountId={cashEntry.accountId}
+            onDirty={(isDirty) => {
+              isCashDirtyRef.current = isDirty;
+            }}
+            onSaved={(message) => {
+              isCashDirtyRef.current = false;
+              setCashEntry(null);
+              onCashSaved(message);
+            }}
+          />
+        </CashEntryPanel>
+      )}
       {isFormOpen && (
         <AccountFormPanel
           key={editingAccountId ?? "new"}
@@ -119,6 +155,22 @@ export function AccountsView({
                   )}
                 </dl>
                 <div className="foldedRowActions">
+                  <Button label={`${account.name} 입금`} variant="secondary" onClick={() => changeCashEntry({ kind: "deposit", accountId: account.id })}>
+                    입금
+                  </Button>
+                  <Button label={`${account.name} 출금`} variant="secondary" onClick={() => changeCashEntry({ kind: "withdraw", accountId: account.id })}>
+                    출금
+                  </Button>
+                  <Button label={`${account.name} 이체`} variant="secondary" onClick={() => changeCashEntry({ kind: "transfer", accountId: account.id })}>
+                    이체
+                  </Button>
+                </div>
+                <CashHistory
+                  accountId={account.id}
+                  transactions={transactions}
+                  onDelete={onDeleteTransaction}
+                />
+                <div className="foldedRowActions">
                   <Button label={`${account.name} 수정`} variant="secondary" icon={<Pencil size={16} />} onClick={() => onEdit(account)}>
                     수정
                   </Button>
@@ -148,6 +200,92 @@ export function AccountsView({
           </ul>
         </details>
       )}
+    </section>
+  );
+}
+
+const cashHistoryPageSize = 5;
+
+function CashHistory({
+  accountId,
+  transactions,
+  onDelete
+}: {
+  accountId: string;
+  transactions: AssetTransaction[];
+  onDelete: (transaction: AssetTransaction) => void;
+}) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const records = transactions.filter((item) => item.accountId === accountId && item.transactionType === "deposit");
+
+  /** The other account of a transfer; its record has the same id with the other ending. */
+  function transferPartner({ id }: AssetTransaction) {
+    if (!id.startsWith("transfer-")) return "";
+    const isOut = id.endsWith("-out");
+    const partner = transactions.find((item) => item.id === id.replace(/-(in|out)$/, isOut ? "-in" : "-out"));
+    return partner ? ` ${isOut ? "→" : "←"} ${partner.accountName}` : "";
+  }
+
+  return (
+    <section className="cashHistory">
+      <h3>입출금 이력{records.length > 0 && ` ${records.length.toLocaleString("ko-KR")}건`}</h3>
+      {records.length === 0 && <span className="emptyText">입출금 기록이 없습니다.</span>}
+      <ul>
+        {records.slice(0, isExpanded ? undefined : cashHistoryPageSize).map((transaction) => {
+          const label = transactionLabel(transaction);
+          const amount = nativeTransactionAmount(transaction);
+          return (
+            <li key={transaction.id}>
+              <span>
+                <strong>
+                  {label}
+                  {transferPartner(transaction)}
+                </strong>
+                <small>
+                  {formatDisplayDate(transaction.transactionDate)}
+                  {transaction.notes && transaction.notes !== label && ` · ${transaction.notes}`}
+                </small>
+              </span>
+              <b>
+                {amount > 0 ? "+" : "-"}
+                {formatNativeAmount(Math.abs(amount), transaction.currency)}
+              </b>
+              <IconButton
+                label={`${formatDisplayDate(transaction.transactionDate)} ${label} 기록 삭제`}
+                icon={<Trash2 size={15} />}
+                variant="ghost"
+                onClick={() => onDelete(transaction)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      {!isExpanded && records.length > cashHistoryPageSize && (
+        <Button label={`전체 ${records.length.toLocaleString("ko-KR")}건 보기`} variant="secondary" onClick={() => setIsExpanded(true)} />
+      )}
+    </section>
+  );
+}
+
+function CashEntryPanel({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  // It can be opened from a row further down; with the account known, the amount is the first thing to type.
+  useEffect(() => {
+    panelRef.current?.scrollIntoView({ block: "start" });
+    panelRef.current?.querySelector<HTMLElement>('[name="cashAmount"]')?.focus({ preventScroll: true });
+  }, []);
+
+  return (
+    <section className="panel tradeEntryPanel" ref={panelRef}>
+      <div className="sectionHeader">
+        <div>
+          <h2>입출금 기록</h2>
+          <span>입금, 출금, 이체, 환전을 실제 날짜로 기록합니다.</span>
+        </div>
+        <Button label="닫기" variant="secondary" onClick={onClose} />
+      </div>
+      {children}
     </section>
   );
 }

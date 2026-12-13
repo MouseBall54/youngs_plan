@@ -38,6 +38,7 @@ export type RealizedGainTransactionInput = {
   quantity: number | null;
   price: number | null;
   amount: number | null;
+  fee?: number;
   currency: string;
   fxRateToKrw: number;
   realizedGainKrw: number;
@@ -140,15 +141,16 @@ export function realizedGainDetailRows(transactions: RealizedGainTransactionInpu
     .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || Math.abs(b.realizedGainKrw) - Math.abs(a.realizedGainKrw))
     .map((transaction) => {
       const currency = transaction.currency.toUpperCase();
-      const isCashExchange = transaction.transactionType === "buy";
+      const isCashExchange = transaction.transactionType === "buy" || transaction.transactionType === "deposit";
+      const fee = transaction.fee ?? 0;
       const quantity = !isCashExchange && transaction.quantity !== null && transaction.quantity > 0 ? transaction.quantity : null;
-      const sellTotalNative = nativeTransactionAmount(transaction);
+      const sellTotalNative = Math.abs(nativeTransactionAmount(transaction)) - (isCashExchange ? 0 : fee);
       const sellTotalKrw = roundKrw(sellTotalNative * transaction.fxRateToKrw);
       const gainKrw = roundKrw(transaction.realizedGainKrw);
       const lotTotals = realizedGainLotTotals(transaction);
       const buyTotalKrw = lotTotals.hasCost ? roundKrw(lotTotals.buyTotalKrw) : roundKrw(sellTotalKrw - gainKrw);
       const buyTotalNative = isCashExchange
-        ? sellTotalNative
+        ? sellTotalNative + fee
         : lotTotals.hasCost
         ? lotTotals.buyTotalNative
         : currency === "KRW"

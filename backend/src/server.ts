@@ -9,6 +9,7 @@ import {
   createAccount,
   createAsset,
   createSimulationIncome,
+  createCashFlow,
   createTransaction,
   deleteAccount,
   deleteAsset,
@@ -26,6 +27,7 @@ import {
   listCashValueHistory,
   listTickerAssets,
   listTickerAssetsForHistory,
+  listAssetValueHistory,
   listTransactions,
   markAssetPriceError,
   processMaturedBonds,
@@ -37,6 +39,7 @@ import {
   updateAsset,
   updateAssetPrice,
   updateSimulationIncome,
+  updateAssets,
   updateTransaction,
   upsertAssetPriceHistory,
   upsertFxRateHistory
@@ -44,7 +47,7 @@ import {
 import { koreanDateString } from "./date.js";
 import { validationMessage } from "./validation.js";
 import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
-import type { AssetWithAccount, DashboardData } from "./types.js";
+import type { AssetType, AssetWithAccount, DashboardData } from "./types.js";
 import type { HistoricalValuationData } from "./valuation.js";
 import { buildProjectionHistory, dayChange, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
 
@@ -58,12 +61,27 @@ app.use("/api", (_req, res, next) => {
   next();
 });
 
+const calendarDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value));
+const pastDate = calendarDate.refine((value) => value <= koreanDateString(), { message: "오늘보다 뒤의 날짜는 입력할 수 없습니다." });
+const feeAmount = z.coerce.number().nonnegative().default(0);
+
+/** A US asset is always priced in dollars; storing won there would multiply it by the exchange rate. */
+function checkCurrency(input: { market: string; currency: string; fxRateToKrw: number }, context: z.RefinementCtx) {
+  const currency = input.currency.toUpperCase();
+  const isAllowed = input.market === "us" ? currency === "USD" : input.market === "domestic" ? ["KRW", "USD"].includes(currency) : true;
+  if (!isAllowed) context.addIssue({ code: z.ZodIssueCode.custom, path: ["currency"], message: "시장과 통화가 맞지 않습니다. 미국은 USD, 국내는 KRW입니다." });
+  if (currency === "USD" && input.fxRateToKrw <= 1) context.addIssue({ code: z.ZodIssueCode.custom, path: ["fxRateToKrw"], message: "환율을 입력해 주세요." });
+}
+
 const accountSchema = z.object({
   name: z.string().min(1),
   institution: z.string().optional().nullable(),
   iconKey: z.string().trim().max(40).optional().nullable(),
   liquidityRestricted: z.coerce.boolean().default(false),
-  liquidityUnlockDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  liquidityUnlockDate: calendarDate.optional().nullable(),
   liquidityRestrictionReason: z.string().optional().nullable(),
   cashKrw: z.coerce.number().nonnegative().optional().nullable(),
   cashUsd: z.coerce.number().nonnegative().optional().nullable(),
@@ -80,9 +98,11 @@ const accountSchema = z.object({
 
 const cashOptionsSchema = z.object({ externalDeposit: z.boolean().default(false) });
 
+const assetTypeSchema = z.enum(["stock", "real_estate", "cash", "bond", "dividend", "savings"]);
+
 const assetSchema = z.object({
   accountId: z.string().min(1),
-  type: z.enum(["stock", "real_estate", "cash", "bond", "dividend"]),
+  type: assetTypeSchema,
   name: z.string().min(1),
   market: z.enum(["domestic", "us", "other"]).default("domestic"),
   ticker: z.string().optional().nullable(),
@@ -90,23 +110,23 @@ const assetSchema = z.object({
   quantity: z.coerce.number().nonnegative().optional().nullable(),
   averageCost: z.coerce.number().nonnegative().optional().nullable(),
   currentValue: z.coerce.number().nonnegative().optional().nullable(),
-  valuationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  valuationDate: pastDate,
   purchaseFxRateToKrw: z.coerce.number().positive().default(1),
   fxRateToKrw: z.coerce.number().positive().default(1),
-  liquidFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  maturityDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  liquidFrom: calendarDate,
+  maturityDate: calendarDate.optional().nullable(),
   maturityAmount: z.coerce.number().nonnegative().optional().nullable(),
   maturityCurrency: z.string().min(3).max(3).optional().nullable(),
   maturityFxRateToKrw: z.coerce.number().positive().optional().nullable(),
   autoConvertOnMaturity: z.coerce.boolean().optional().nullable(),
   notes: z.string().optional().nullable()
-});
+}).superRefine(checkCurrency);
 
 const transactionSchema = z.discriminatedUnion("transactionType", [
   z.object({
     transactionType: z.literal("buy"),
     accountId: z.string().min(1),
-    type: z.enum(["stock", "real_estate", "cash", "bond", "dividend"]),
+    type: assetTypeSchema,
     name: z.string().min(1),
     market: z.enum(["domestic", "us", "other"]).default("domestic"),
     ticker: z.string().optional().nullable(),
@@ -114,12 +134,14 @@ const transactionSchema = z.discriminatedUnion("transactionType", [
     quantity: z.coerce.number().nonnegative().optional().nullable(),
     price: z.coerce.number().nonnegative().optional().nullable(),
     amount: z.coerce.number().nonnegative().optional().nullable(),
+    fee: feeAmount,
+    creditCash: z.boolean().optional(),
     currentValue: z.coerce.number().nonnegative().optional().nullable(),
-    transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    transactionDate: pastDate,
     purchaseFxRateToKrw: z.coerce.number().positive().default(1),
     fxRateToKrw: z.coerce.number().positive().default(1),
-    liquidFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    maturityDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+    liquidFrom: calendarDate.optional(),
+    maturityDate: calendarDate.optional().nullable(),
     maturityAmount: z.coerce.number().nonnegative().optional().nullable(),
     maturityCurrency: z.string().min(3).max(3).optional().nullable(),
     maturityFxRateToKrw: z.coerce.number().positive().optional().nullable(),
@@ -132,9 +154,11 @@ const transactionSchema = z.discriminatedUnion("transactionType", [
     positionKey: z.string().min(1).optional().nullable(),
     quantity: z.coerce.number().positive(),
     price: z.coerce.number().positive(),
+    fee: feeAmount,
+    creditCash: z.boolean().optional(),
     currency: z.string().min(3).max(3).default("KRW"),
     fxRateToKrw: z.coerce.number().positive().default(1),
-    transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    transactionDate: pastDate,
     notes: z.string().optional().nullable()
   }),
   z.object({
@@ -142,13 +166,30 @@ const transactionSchema = z.discriminatedUnion("transactionType", [
     assetId: z.string().min(1).optional().nullable(),
     positionKey: z.string().min(1).optional().nullable(),
     amount: z.coerce.number().positive(),
+    fee: feeAmount,
     currency: z.string().min(3).max(3).default("KRW"),
     fxRateToKrw: z.coerce.number().positive().default(1),
-    transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    transactionDate: pastDate,
     creditCash: z.boolean().default(false),
     notes: z.string().optional().nullable()
   })
-]);
+])
+  .superRefine((input, context) => {
+    if (input.transactionType === "buy") checkCurrency(input, context);
+  });
+
+const cashFlowSchema = z.object({
+  accountId: z.string().min(1),
+  toAccountId: z.string().min(1).optional().nullable(),
+  kind: z.enum(["deposit", "withdraw", "exchange", "transfer"]),
+  date: pastDate,
+  currency: z.enum(["KRW", "USD"]),
+  amount: z.coerce.number().positive(),
+  receivedAmount: z.coerce.number().positive().optional().nullable(),
+  fxRateToKrw: z.coerce.number().positive().default(1),
+  notes: z.string().optional().nullable()
+});
+
 
 const historyRangeSchema = z.enum(["1w", "1m", "3m", "6m", "1y", "all"]).default("1m");
 type HistoryRange = z.infer<typeof historyRangeSchema>;
@@ -204,8 +245,8 @@ app.get("/api/dashboard/snapshot", async (req, res, next) => {
     const targetDate = String(req.query.date ?? today());
     const snapshot = await getDashboardSnapshot(targetDate);
     // Past dates are valued differently from today, so a screen saved on another day is rebuilt.
-    // So is one saved before fxGainKrw existed.
-    if (!snapshot || koreanDateString(new Date(snapshot.syncedAt)) !== today() || snapshot.payload.history.some((point) => point.fxGainKrw === undefined)) {
+    // So is one saved before fxGainKrw or fee existed.
+    if (!snapshot || koreanDateString(new Date(snapshot.syncedAt)) !== today() || snapshot.payload.history.some((point) => point.fxGainKrw === undefined) || snapshot.payload.transactions.some((item) => item.fee === undefined)) {
       res.status(204).send();
       return;
     }
@@ -324,6 +365,18 @@ app.post("/api/assets", async (req, res, next) => {
   }
 });
 
+// Purchases shown as one asset are edited together.
+app.put("/api/assets", async (req, res, next) => {
+  try {
+    const { assets } = z.object({ assets: z.array(z.intersection(z.object({ id: z.string().min(1) }), assetSchema)).min(1) }).parse(req.body);
+    const updated = await updateAssets(assets);
+    await dataChanged();
+    res.json(updated);
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.put("/api/assets/:id", async (req, res, next) => {
   try {
     const input = assetSchema.parse(req.body);
@@ -368,6 +421,16 @@ app.post("/api/transactions", async (req, res, next) => {
     const transaction = await createTransaction(input);
     await dataChanged();
     res.status(201).json(transaction);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/cash-flows", async (req, res, next) => {
+  try {
+    await createCashFlow(cashFlowSchema.parse(req.body));
+    await dataChanged();
+    res.status(204).send();
   } catch (error) {
     next(error);
   }
@@ -451,6 +514,18 @@ app.get("/api/summary", async (req, res, next) => {
     const targetDate = String(req.query.date ?? today());
     await runMaturityCheck();
     res.json(await buildSummary(targetDate));
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** The overview figures for some asset types only. */
+app.get("/api/scope", async (req, res, next) => {
+  try {
+    const targetDate = String(req.query.date ?? today());
+    const types = z.array(assetTypeSchema).min(1).parse(String(req.query.types ?? "").split(","));
+    const [summary, history] = await Promise.all([buildSummary(targetDate, types), buildScopedHistory(targetDate, types)]);
+    res.json({ summary, history });
   } catch (error) {
     next(error);
   }
@@ -624,7 +699,7 @@ app.post("/api/prices/history/refresh", async (req, res, next) => {
 app.get("/api/tickers/search", async (req, res, next) => {
   try {
     const query = z.string().min(2).parse(req.query.q);
-    const market = z.enum(["domestic", "us", "other"]).parse(req.query.market ?? "us");
+    const market = z.enum(["domestic", "us", "other"]).optional().parse(req.query.market);
     res.json({ results: await searchTickers(query, market) });
   } catch (error) {
     next(error);
@@ -689,10 +764,17 @@ async function runMaturityCheck() {
   }
 }
 
-async function buildSummary(targetDate: string) {
+async function buildSummary(targetDate: string, types: AssetType[] | null = null) {
   const { assets, data } = await valuationFor(targetDate, "all");
-  const summary = summarizeByDate(assets, targetDate, await transactionTotalsUntil(targetDate), data);
+  const shown = types ? assets.filter((asset) => types.includes(asset.type)) : assets;
+  const summary = summarizeByDate(shown, targetDate, await transactionTotalsUntil(targetDate, types), data);
   return { ...summary, dayChange: dayChange(summary.assets, targetDate, data) };
+}
+
+async function buildScopedHistory(targetDate: string, types: AssetType[]) {
+  const { assets, data, startDate, endDate, days } = await valuationFor(targetDate, "all");
+  const shown = assets.filter((asset) => types.includes(asset.type));
+  return projectHistory(shown, startDate, endDate, days, data, types);
 }
 
 async function buildDashboardData(targetDate: string): Promise<DashboardData> {
@@ -756,20 +838,33 @@ async function loadValuation(targetDate: string, range: HistoryRange) {
   // Reach back past weekends and holidays so the first days also have a price.
   const lookupStart = shiftDate(minDate([startDate, targetDate]), -14);
   const lookupEnd = maxDate([endDate, today()]);
-  const [dailyIncome, initialIncome, prices, fxRates, quantities, cashValues] = await Promise.all([
-    transactionTotalsByDate(startDate, endDate),
-    transactionTotalsUntil(shiftDate(startDate, -1)),
+  const [prices, fxRates, quantities, cashValues, manualValues] = await Promise.all([
     listAssetPriceHistory(lookupStart, lookupEnd, uniqueTickerKeys(assets)),
     listFxRateHistory("USD", "KRW", lookupStart, lookupEnd),
     listAssetQuantityHistory(assetIds),
-    listCashValueHistory(assetIds)
+    listCashValueHistory(assetIds),
+    listAssetValueHistory(assetIds)
   ]);
-  const data: HistoricalValuationData = { prices, fxRates, quantities, cashValues, currentFrom: today() };
+  const data: HistoricalValuationData = { prices, fxRates, quantities, cashValues, manualValues, currentFrom: today() };
+  return { assets, data, startDate, endDate, days, points: await projectHistory(assets, startDate, endDate, days, data) };
+}
+
+async function projectHistory(
+  assets: AssetWithAccount[],
+  startDate: string,
+  endDate: string,
+  days: number,
+  data: HistoricalValuationData,
+  types: AssetType[] | null = null
+) {
+  const [dailyIncome, initialIncome] = await Promise.all([
+    transactionTotalsByDate(startDate, endDate, types),
+    transactionTotalsUntil(shiftDate(startDate, -1), types)
+  ]);
   const incomesByDate = Object.fromEntries(
     dailyIncome.map((item) => [item.date, { realizedGainKrw: item.realizedGainKrw, dividendIncomeKrw: item.dividendIncomeKrw }])
   );
-
-  return { assets, data, startDate, endDate, points: buildProjectionHistory(assets, endDate, days, incomesByDate, initialIncome, data) };
+  return buildProjectionHistory(assets, endDate, days, incomesByDate, initialIncome, data);
 }
 
 function today() {

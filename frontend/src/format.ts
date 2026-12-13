@@ -7,8 +7,33 @@ export const assetLabels: Record<AssetType, string> = {
   real_estate: "부동산",
   cash: "현금",
   bond: "채권",
-  dividend: "배당주"
+  dividend: "배당주",
+  savings: "예금·적금"
 };
+
+/** Property and savings are held whole and barely move. */
+export function isFixedType(type: AssetType) {
+  return type === "real_estate" || type === "savings";
+}
+
+/** Ready-made picks of asset types; an empty list means everything. */
+export const assetScopes: Record<"all" | "financial" | "stock" | "fixed", { label: string; title: string; types: AssetType[] }> = {
+  all: { label: "통합", title: "총자산", types: [] },
+  financial: { label: "금융", title: "금융 자산", types: ["stock", "dividend", "bond", "cash"] },
+  stock: { label: "주식", title: "주식·배당주", types: ["stock", "dividend"] },
+  fixed: { label: "고정", title: "고정 자산", types: ["real_estate", "savings"] }
+};
+
+/** The ready-made pick that shows the same as these types, given what is held. */
+export function scopeKey(types: AssetType[], held: AssetType[]) {
+  const shown = (picked: AssetType[]) => (picked.length === 0 ? held : held.filter((type) => picked.includes(type))).join();
+  return (Object.keys(assetScopes) as Array<keyof typeof assetScopes>).find((key) => shown(assetScopes[key].types) === shown(types)) ?? null;
+}
+
+export function scopeTitle(types: AssetType[], held: AssetType[]) {
+  const key = scopeKey(types, held);
+  return key ? assetScopes[key].title : types.map((type) => assetLabels[type]).join("·");
+}
 
 export const marketLabels: Record<AssetMarket, string> = {
   domestic: "국내",
@@ -64,6 +89,8 @@ export const editableTransactionLabels: Record<TransactionMode, string> = {
   dividend: "배당"
 };
 
+export const tradeTabLabels = { ...editableTransactionLabels, cash: "입출금" };
+
 export const today = localDateString();
 
 export function summaryAssetNames(assets: AssetValuation[]) {
@@ -94,7 +121,13 @@ export function historyRangeDays(range: string) {
   }
 }
 
+/** Cash that changed currency or account: nothing came in from outside. */
+export function isInternalCashMove(transaction: AssetTransaction) {
+  return /^(exchange|transfer)-/.test(transaction.id);
+}
+
 export function transactionLabel(transaction: AssetTransaction) {
+  if (isInternalCashMove(transaction)) return transaction.id.startsWith("transfer-") ? "이체" : "환전";
   return transaction.transactionType === "deposit" && (transaction.amount ?? 0) < 0 ? "출금" : transactionLabels[transaction.transactionType];
 }
 
@@ -235,7 +268,7 @@ export function gainClass(value: number) {
   return "gain";
 }
 
-function localDateString() {
+export function localDateString() {
   const date = new Date();
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
   return date.toISOString().slice(0, 10);

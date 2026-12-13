@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { validationMessage } from "../src/validation.js";
 import { koreanDateString } from "../src/date.js";
-import { fetchLatestQuote, fetchUsdKrwRate, historyFetchStart, searchTickers } from "../src/price.js";
+import { fetchLatestQuote, fetchUsdKrwRate, historyFetchStart, searchTickers, parseNaverTickers } from "../src/price.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -103,5 +103,13 @@ describe("price quotes", () => {
   it("names the field that failed validation in Korean", () => {
     const result = z.object({ quantity: z.number(), price: z.number() }).safeParse({ quantity: "x", price: "y" });
     expect(validationMessage(result.error!)).toBe("수량: 값을 확인해 주세요. 단가: 값을 확인해 주세요.");
+  });
+});
+
+describe("parseNaverTickers", () => {
+  it("turns Korean names into symbols the price feeds know", () => {
+    const item = (code: string, typeCode: string, nationCode: string) => ({ code, name: code, typeCode, nationCode });
+    const results = parseNaverTickers({ items: [item("AAPL", "NASDAQ", "USA"), item("BRK B", "NYSE", "USA"), item("005930", "KOSPI", "KOR"), item("035900", "KOSDAQ", "KOR"), item("2788", "TOKYO", "JPN")] });
+    expect(results.map((result) => result.symbol)).toEqual(["AAPL", "BRK-B", "005930.KS", "035900.KQ"]);
   });
 });

@@ -1,10 +1,12 @@
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Button } from "@astryxdesign/core/Button";
 import { Selector } from "@astryxdesign/core/Selector";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import { useEffect, useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Search, Trash2 } from "lucide-react";
 import type { AssetTransaction, AssetValuation, TransactionType } from "./types";
+import type { TransactionMode } from "./model";
 import {
   assetLabels,
   formatDisplayDate,
@@ -15,6 +17,7 @@ import {
   formatSignedKrw,
   formatSignedPercent,
   gainClass,
+  isFixedType,
   marketLabels,
   nativeTransactionAmount,
   transactionLabel,
@@ -26,12 +29,14 @@ export function AssetList({
   assets,
   totalValueKrw,
   showKrwForUsd,
+  onTrade,
   onEdit,
   onDelete
 }: {
   assets: AssetValuation[];
   totalValueKrw: number;
   showKrwForUsd: boolean;
+  onTrade: (mode: TransactionMode, asset: AssetValuation) => void;
   onEdit: (asset: AssetValuation) => void;
   onDelete: (asset: AssetValuation) => void;
 }) {
@@ -75,7 +80,7 @@ export function AssetList({
                 <div>
                   <dt>수량</dt>
                   <dd>
-                    {formatQuantity(asset.quantity)}주{lotCount > 1 ? ` · 매수 ${lotCount}건` : ""}
+                    {formatQuantity(asset.quantity)}{isFixedType(asset.type) ? "건" : "주"}{lotCount > 1 ? ` · 매수 ${lotCount}건` : ""}
                   </dd>
                 </div>
               )}
@@ -120,6 +125,11 @@ export function AssetList({
               </div>
             </dl>
             <div className="foldedRowActions">
+              {tradeModes(asset).map(([mode, label]) => (
+                <Button key={mode} label={`${asset.name} ${label}`} variant="secondary" onClick={() => onTrade(mode, asset)}>
+                  {label}
+                </Button>
+              ))}
               <Button label={`${asset.name} 수정`} variant="secondary" icon={<Pencil size={16} />} onClick={() => onEdit(asset)}>
                 수정
               </Button>
@@ -138,6 +148,17 @@ export function AssetList({
   );
 }
 
+function tradeModes(asset: AssetValuation): Array<[TransactionMode, string]> {
+  if (asset.type === "cash") return [];
+  if (asset.type === "real_estate") return [["sell", "매도"]];
+  if (asset.type === "savings") return [["buy", "추가 납입"], ["sell", "해지"], ["dividend", "이자"]];
+  return [
+    ["buy", "추가 매수"],
+    ["sell", "매도"],
+    ["dividend", asset.type === "bond" ? "이자" : "배당"]
+  ];
+}
+
 export function TransactionList({
   transactions,
   onEdit,
@@ -149,11 +170,12 @@ export function TransactionList({
 }) {
   const [transactionFilter, setTransactionFilter] = useState<"all" | TransactionType>("all");
   const [accountFilter, setAccountFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [visibleTransactionCount, setVisibleTransactionCount] = useState(transactionListPageSize);
 
   useEffect(() => {
     setVisibleTransactionCount(transactionListPageSize);
-  }, [accountFilter, transactionFilter, transactions]);
+  }, [accountFilter, transactionFilter, search, transactions]);
 
   if (transactions.length === 0) {
     return <span className="emptyText">거래 이력이 없습니다.</span>;
@@ -167,8 +189,12 @@ export function TransactionList({
   )
     .map(([id, name]) => ({ id, name }))
     .sort((a, b) => a.name.localeCompare(b.name, "ko-KR"));
-  const accountFilteredTransactions =
-    accountFilter === "all" ? transactions : transactions.filter((transaction) => transaction.accountId === accountFilter);
+  const keyword = search.trim().toLocaleLowerCase("ko-KR");
+  const accountFilteredTransactions = transactions.filter(
+    (transaction) =>
+      (accountFilter === "all" || transaction.accountId === accountFilter) &&
+      [transaction.assetName, transaction.ticker, transaction.notes].some((text) => (text ?? "").toLocaleLowerCase("ko-KR").includes(keyword))
+  );
 
   const counts = accountFilteredTransactions.reduce(
     (acc, transaction) => {
@@ -196,6 +222,17 @@ export function TransactionList({
 
   return (
     <>
+      <TextInput
+        label="거래 검색"
+        isLabelHidden
+        htmlName="transactionSearch"
+        type="search"
+        hasClear
+        startIcon={<Search size={16} />}
+        placeholder="종목명, 티커, 메모 검색"
+        value={search}
+        onChange={setSearch}
+      />
       <div className="transactionFilters">
         <div className="transactionSummary" role="group" aria-label="거래 유형 필터">
           {filterOptions.map((option) => (
@@ -231,14 +268,16 @@ export function TransactionList({
                 </strong>
                 <span>
                   {transaction.transactionDate} · {transaction.accountName}
-                  {transaction.quantity !== null ? ` · ${transaction.quantity.toLocaleString("ko-KR")}주` : ""}
+                  {transaction.quantity !== null ? ` · ${transaction.quantity.toLocaleString("ko-KR")}${transaction.assetType && isFixedType(transaction.assetType) ? "건" : "주"}` : ""}
+                  {transaction.quantity !== null && transaction.price !== null && ` × ${formatNativeAmount(transaction.price, transaction.currency)}`}
+                  {transaction.fee > 0 && ` · 수수료·세금 ${formatNativeAmount(transaction.fee, transaction.currency)}`}
                 </span>
               </div>
               <div className="transactionAmount">
                 <b>{displayAmount}</b>
                 {transaction.realizedGainKrw !== 0 && (
                   <small className={gainClass(transaction.realizedGainKrw)}>
-                    {transaction.transactionType === "buy" ? "환차익" : "실현손익"} {formatSignedKrw(transaction.realizedGainKrw)}
+                    {gainLabel(transaction)} {formatSignedKrw(transaction.realizedGainKrw)}
                   </small>
                 )}
               </div>
@@ -261,6 +300,12 @@ export function TransactionList({
       </div>
     </>
   );
+}
+
+function gainLabel(transaction: AssetTransaction) {
+  if (transaction.transactionType === "deposit") return "환차익";
+  if (transaction.transactionType !== "buy") return "실현손익";
+  return transaction.fee > 0 ? "환차익·수수료" : "환차익";
 }
 
 export function isZeroQuantityTrade(transaction: AssetTransaction) {

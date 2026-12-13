@@ -25,6 +25,7 @@ import {
   deleteTransaction,
   fetchDashboard,
   fetchDashboardSnapshot,
+  fetchScope,
   fetchSimulationIncomes,
   fetchUsdKrwRate,
   refreshPrices,
@@ -32,6 +33,7 @@ import {
   setAccountArchived,
   updateAccount,
   updateAsset,
+  updateAssets,
   updateSimulationIncome,
   updateTransaction
 } from "./api";
@@ -52,6 +54,7 @@ import type {
 } from "./types";
 import {
   assetLabels,
+  assetScopes,
   compactKrw,
   compactSignedKrw,
   defaultHistoryRange,
@@ -62,9 +65,13 @@ import {
   formatSignedPercent,
   gainClass,
   historyCacheKey,
+  isFixedType,
+  scopeTitle,
+  localDateString,
   priceAgeText,
   rangeLabels,
   today,
+  tradeTabLabels,
   transactionLabel,
   transactionLabels
 } from "./format";
@@ -95,6 +102,8 @@ import { ComparisonDashboardView } from "./InsightsView";
 import { SimulationView } from "./SimulationView";
 import { LiquidityReleaseTable } from "./LiquidityReleaseTable";
 import { AssetFormView } from "./AssetFormView";
+import { CashFlowForm } from "./CashFlowForm";
+import { ScopeControl } from "./ScopeControl";
 import { AssetList, isZeroQuantityTrade, TransactionList } from "./AssetLists";
 import { historyPointsForRange, TimelineChart } from "./TimelineChart";
 import { AccountBreakdownList, AllocationAnalysis, CurrencyComposition } from "./Allocation";
@@ -102,7 +111,7 @@ import {
   buildSummaryMetricDetails,
   overviewTotalIncomeDetail
 } from "./metricDetails";
-import { assetChange, investmentReturnRate, overviewTodos } from "./insights";
+import { assetChange, investmentReturnRate, investmentTypes, overviewTodos } from "./insights";
 import { MetricGrid } from "./MetricGrid";
 import {
   buildSimulation,
@@ -111,7 +120,7 @@ import {
   simulationIncomeInputFromForm,
   simulationIncomeInputFromIncome
 } from "./simulationModel";
-import { readDashboardStorage, readSimulationStorage, writeDashboardStorage, writeSimulationStorage } from "./storage";
+import { readDashboardStorage, readScopeStorage, readSimulationStorage, writeDashboardStorage, writeScopeStorage, writeSimulationStorage } from "./storage";
 import { aggregateAssetRows, type AssetSort, assetSortLabels, filterAssetRows, sortAssetRows } from "./assetRows";
 import {
   assetLinkagePayload,
@@ -119,10 +128,13 @@ import {
   buyTransactionPayload,
   checkAssetForm,
   dividendTransactionPayload,
+  formForHeldAsset,
   formFromAsset,
   formFromTransaction,
   sellTransactionPayload
 } from "./assetPayload";
+
+type ScopeView = { types: AssetType[]; summary: Summary; history: HistoryPoint[] };
 
 export function App() {
   const [initialDashboard] = useState(() => readDashboardStorage(today));
@@ -139,6 +151,8 @@ export function App() {
   const [targetDate, setTargetDate] = useState(today);
   const [range, setRange] = useState(defaultHistoryRange);
   const [trendView, setTrendView] = useState("total");
+  const [scopeTypes, setScopeTypes] = useState<AssetType[]>(readScopeStorage);
+  const [scopeViews, setScopeViews] = useState<ScopeView[]>([]);
   const [isHistoryUpdating, setIsHistoryUpdating] = useState(() => !initialDashboard);
   const [status, setStatus] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -157,7 +171,6 @@ export function App() {
   const [assetSearch, setAssetSearch] = useState("");
   const [assetSort, setAssetSort] = useState<AssetSort>("value");
   const [assetAccountFilter, setAssetAccountFilter] = useState("all");
-  const [assetTypeFilter, setAssetTypeFilter] = useState<AssetType | "all">("all");
   const [simulationRange, setSimulationRange] = useState<SimulationRange>(() => readSimulationStorage().range);
   const [simulationEndDate, setSimulationEndDate] = useState(() => readSimulationStorage().endDate);
   const [simulationIncomes, setSimulationIncomes] = useState<SimulationIncome[]>(() => readSimulationStorage().incomes);
@@ -171,9 +184,12 @@ export function App() {
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
   const [tradePanelFocusRequest, setTradePanelFocusRequest] = useState(0);
   const [activeOverviewMetric, setActiveOverviewMetric] = useState<string | null>(null);
-  const [tickerResults, setTickerResults] = useState<TickerSearchResult[]>([]);
+  const [tickerResults, setTickerResults] = useState<TickerSearchResult[] | null>(null);
   const [accountForm, setAccountForm] = useState<AccountForm>(emptyAccountForm());
   const [assetForm, setAssetForm] = useState<AssetForm>(emptyAssetForm);
+  const [isCashEntry, setIsCashEntry] = useState(false);
+  const isCashDirtyRef = useRef(false);
+  const openedFormRef = useRef("");
   const originalFxRef = useRef<OriginalFx | null>(null);
   const originalFx = editingAssetId || editingTransactionId ? originalFxRef.current : null;
   const tradePanelRef = useRef<HTMLElement | null>(null);
@@ -244,6 +260,11 @@ export function App() {
 
   function requestTradePanelFocus() {
     setTradePanelFocusRequest((request) => request + 1);
+  }
+
+  function changeScope(types: AssetType[]) {
+    setScopeTypes(types);
+    writeScopeStorage(types);
   }
 
   function toggleOverviewMetric(metricKey: string) {
@@ -362,6 +383,8 @@ export function App() {
   // A refresh outlives the render that started it, so it must reload whatever date is selected by then.
   const loadRef = useRef(load);
   loadRef.current = load;
+  const currentAssetsRef = useRef(currentAssets);
+  currentAssetsRef.current = currentAssets;
 
   async function refreshAll() {
     if (isRefreshInFlightRef.current) return;
@@ -369,7 +392,7 @@ export function App() {
     setIsRefreshing(true);
     let failure = "";
     try {
-      if (currentAssets.some((asset) => asset.ticker)) {
+      if (currentAssetsRef.current.some((asset) => asset.ticker)) {
         const failedText = summarizePriceRefreshFailures((await refreshPrices()).results);
         if (failedText) failure = `시세를 가져오지 못한 종목이 있습니다${failedText}. 마지막으로 받은 시세를 표시합니다.`;
       }
@@ -425,8 +448,8 @@ export function App() {
   }
 
   useEffect(() => {
-    if (transactionMode !== "buy" || tab !== "assets" || assetForm.name.trim().length < 2) {
-      setTickerResults([]);
+    if (transactionMode !== "buy" || tab !== "assets" || assetForm.ticker || editingAssetId || editingTransactionId || assetForm.name.trim().length < 2) {
+      setTickerResults(null);
       return;
     }
 
@@ -435,7 +458,7 @@ export function App() {
     }, 650);
 
     return () => window.clearTimeout(timer);
-  }, [assetForm.name, assetForm.market, assetForm.type, tab, transactionMode]);
+  }, [assetForm.name, assetForm.ticker, editingAssetId, editingTransactionId, tab, transactionMode]);
 
   useEffect(() => {
     if (transactionMode !== "buy" || tab !== "assets" || assetForm.market !== "us" || assetForm.currency !== "USD") {
@@ -515,8 +538,8 @@ export function App() {
 
   const displayedAssets = useMemo(() => aggregateAssetRows(summary?.assets ?? []), [summary]);
   const filteredAssets = useMemo(
-    () => sortAssetRows(filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, assetTypeFilter), assetSort),
-    [displayedAssets, assetSearch, assetAccountFilter, assetTypeFilter, assetSort]
+    () => sortAssetRows(filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, scopeTypes), assetSort),
+    [displayedAssets, assetSearch, assetAccountFilter, scopeTypes, assetSort]
   );
   const accountAssetCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -530,20 +553,50 @@ export function App() {
   }, [summary]);
   const accountCashById = useMemo(() => buildAccountCashSummaries(currentAssets), [currentAssets]);
   const latestUsdFxRate = useMemo(() => latestUsdFxRateFromAssets(currentAssets), [currentAssets]);
-  const liquidityRatio = summary?.liquidRatio ?? 0;
+  const heldTypes = useMemo(
+    () => [...assetScopes.financial.types, ...assetScopes.fixed.types].filter((type) => summary?.assets.some((asset) => asset.type === type)),
+    [summary]
+  );
 
+  // One view for the types picked, or both halves of everything for the overview.
+  useEffect(() => {
+    if (!summary) return;
+    let cancelled = false;
+    const parts = [assetScopes.financial.types, assetScopes.fixed.types].filter((types) => types.some((type) => heldTypes.includes(type)));
+    const wanted = scopeTypes.length > 0 ? [scopeTypes] : parts.length > 1 ? parts : [];
+    Promise.all(wanted.map(async (types) => ({ types, ...(await fetchScope(summary.date, types)) })))
+      .then((views) => !cancelled && setScopeViews(views))
+      .catch((error) => !cancelled && setStatus(error instanceof Error ? error.message : "분류별 자산을 불러오지 못했습니다."));
+    return () => {
+      cancelled = true;
+    };
+  }, [summary, scopeTypes]);
+
+  // What the overview and insights show. Until a new pick has loaded, the figures before it stay, under their own title.
+  const scopeView = scopeTypes.length > 0 && scopeViews.length === 1 ? scopeViews[0] : null;
+  const shownSummary = scopeView?.summary ?? summary;
+  const shownTitle = scopeTitle(scopeView?.types ?? [], heldTypes);
+  const shownHistory = useMemo(
+    () => (scopeView ? historyPointsForRange(scopeView.history, scopeView.summary.date, range) : history),
+    [scopeView, history, range]
+  );
+  const shownTransactions = useMemo(
+    () => (scopeView ? transactions.filter((item) => item.assetType !== null && scopeView.types.includes(item.assetType)) : transactions),
+    [scopeView, transactions]
+  );
+  const liquidityRatio = shownSummary?.liquidRatio ?? 0;
 
   const simulationResult = useMemo(
     () => buildSimulation(currentAssets, simulationIncomes, accounts, today, simulationEndDate),
     [currentAssets, simulationIncomes, accounts, simulationEndDate]
   );
   const overviewCurrencyBreakdown = useMemo(
-    () => (summary ? buildOverviewCurrencyBreakdown(summary.assets, summary.totalValueKrw, summary.totalCostKrw) : null),
-    [summary]
+    () => (shownSummary ? buildOverviewCurrencyBreakdown(shownSummary.assets, shownSummary.totalValueKrw, shownSummary.totalCostKrw) : null),
+    [shownSummary]
   );
   const overviewMetricDetails = useMemo(
-    () => (summary ? buildSummaryMetricDetails(summary, transactions, targetDate) : new Map<string, MetricDetail>()),
-    [summary, transactions, targetDate]
+    () => (shownSummary ? buildSummaryMetricDetails(shownSummary, shownTransactions, targetDate) : new Map<string, MetricDetail>()),
+    [shownSummary, shownTransactions, targetDate]
   );
   const activeOverviewDetail = activeOverviewMetric ? overviewMetricDetails.get(activeOverviewMetric) ?? null : null;
   const overviewMetrics: MetricTile[] = [
@@ -552,37 +605,38 @@ export function App() {
       detailKey: "liquid",
       detailViews: { liquid: "현금화 가능", locked: "제한 자산" },
       title: "현금화 가능",
-      value: compactKrw(summary?.liquidValueKrw ?? 0),
-      detail: `전체의 ${formatPercent(liquidityRatio)} · 제한 ${compactKrw(summary?.lockedValueKrw ?? 0)}`,
+      value: compactKrw(shownSummary?.liquidValueKrw ?? 0),
+      detail: `전체의 ${formatPercent(liquidityRatio)} · 제한 ${compactKrw(shownSummary?.lockedValueKrw ?? 0)}`,
       icon: <CircleDollarSign />,
-      disabled: !summary
+      disabled: !shownSummary
     },
     {
       key: "total-income",
       detailKey: "total-income",
       detailViews: { "total-income": "구성", unrealized: "평가", realized: "실현", dividend: "배당" },
       title: "누적 손익",
-      value: compactSignedKrw(summary?.totalIncomeKrw ?? 0),
-      detail: overviewTotalIncomeDetail(summary),
+      value: compactSignedKrw(shownSummary?.totalIncomeKrw ?? 0),
+      detail: overviewTotalIncomeDetail(shownSummary),
       icon: <LineChart />,
-      tone: (summary?.totalIncomeKrw ?? 0) >= 0 ? "positive" : "negative",
-      disabled: !summary
+      tone: (shownSummary?.totalIncomeKrw ?? 0) >= 0 ? "positive" : "negative",
+      disabled: !shownSummary
     },
     {
       key: "total-cost",
       detailKey: "total-cost",
       title: "원금",
-      value: compactKrw(summary?.totalCostKrw ?? 0),
+      value: compactKrw(shownSummary?.totalCostKrw ?? 0),
       detail: "지금 보유한 자산의 매수 원가",
       icon: <WalletCards />,
-      disabled: !summary
+      disabled: !shownSummary
     }
   ];
-  const dayChange = summary?.dayChange ?? null;
+  const dayChange = shownSummary?.dayChange ?? null;
   const dayChangeKrw = dayChange ? dayChange.priceKrw + dayChange.fxKrw : null;
-  const monthChangeKrw = summary ? assetChange(summary, comparisonHistory, "1m")?.profitKrw ?? null : null;
-  const investmentRate = summary ? investmentReturnRate(summary.assets) : null;
-  const todos = summary ? overviewTodos(summary.assets, targetDate) : [];
+  const monthChange = shownSummary ? assetChange(shownSummary, scopeView?.history ?? comparisonHistory, "1m") : null;
+  const investmentLabels = investmentTypes.filter((type) => shownSummary?.assets.some((asset) => asset.type === type)).map((type) => assetLabels[type]);
+  const holdingRate = (shownSummary && (investmentLabels.length > 0 ? investmentReturnRate(shownSummary.assets) : shownSummary.totalGainRate)) ?? null;
+  const todos = shownSummary ? overviewTodos(shownSummary.assets, targetDate) : [];
   const editingAssetPurchases = editingAssetId
     ? transactions.filter((item) => item.transactionType === "buy" && item.assetId !== null && editingAssetLotIds.includes(item.assetId))
     : [];
@@ -676,6 +730,11 @@ export function App() {
     setFeedback("");
     if (Object.keys(errors).length > 0) return;
 
+    const isNewTrade = !editingTransactionId && !editingAssetId;
+    if (isNewTrade && transactions.some((item) => isSameTrade(item, transactionMode, numericForm))) {
+      if (!window.confirm("같은 날짜, 같은 금액의 거래가 이미 있습니다. 한 번 더 등록할까요?")) return;
+    }
+
     try {
       setFeedback("");
       setStatus("");
@@ -711,6 +770,8 @@ export function App() {
       setIsTradePanelOpen(false);
       setFeedback(editingAssetId ? "자산 정보 수정 완료" : `${transactionLabels[transactionMode]} ${editingTransactionId ? "기록 수정" : "등록"} 완료`);
       await load(undefined, { refreshLatest: true, allowCachedData: false });
+      // A stock held for the first time still shows the price paid; fetch the real one.
+      if (transactionMode === "buy" && numericForm.ticker && !numericForm.currentValue) void refreshAll();
     } catch (error) {
       setFieldErrors({ assetForm: error instanceof Error ? error.message : "자산을 저장하지 못했습니다." });
     } finally {
@@ -758,16 +819,16 @@ export function App() {
 
   async function searchTickerCandidates() {
     if (assetForm.name.trim().length < 2) {
-      setTickerResults([]);
+      setTickerResults(null);
       return;
     }
 
     try {
       setIsSearchingTickers(true);
-      const result = await searchTickers(assetForm.name, assetForm.market);
+      const result = await searchTickers(assetForm.name);
       setTickerResults(result.results);
     } catch (error) {
-      setTickerResults([]);
+      setTickerResults(null);
       setStatus(error instanceof Error ? error.message : "티커를 검색하지 못했습니다.");
     } finally {
       setIsSearchingTickers(false);
@@ -775,18 +836,23 @@ export function App() {
   }
 
   function selectTicker(ticker: TickerSearchResult) {
+    // Something already held keeps the name and type it was given before.
+    const held = positions.find((position) => position.ticker?.toUpperCase() === ticker.symbol.toUpperCase() && position.market === ticker.market);
+    const isKrw = ticker.currency === "KRW";
     setAssetForm((current) => ({
       ...current,
       ticker: ticker.symbol,
-      name: current.name || ticker.name,
+      name: held?.name ?? ticker.name,
+      type: held?.type ?? (current.type === "cash" || isFixedType(current.type) ? "stock" : current.type),
+      currentValue: held?.currentValue?.toString() ?? "",
       market: ticker.market,
       currency: ticker.currency,
-      maturityCurrency: current.type === "bond" ? ticker.currency : current.maturityCurrency,
-      purchaseFxRateToKrw: ticker.currency === "KRW" ? "1" : current.purchaseFxRateToKrw,
-      fxRateToKrw: ticker.currency === "KRW" ? "1" : current.fxRateToKrw,
-      maturityFxRateToKrw: ticker.currency === "KRW" ? "1" : current.maturityFxRateToKrw
+      maturityCurrency: ticker.currency,
+      purchaseFxRateToKrw: isKrw ? "1" : current.purchaseFxRateToKrw,
+      fxRateToKrw: isKrw ? "1" : current.fxRateToKrw,
+      maturityFxRateToKrw: isKrw ? "1" : current.maturityFxRateToKrw
     }));
-    setTickerResults([]);
+    setTickerResults(null);
   }
 
   async function syncUsdRates(keepPurchaseRate: boolean, isCancelled: () => boolean) {
@@ -815,7 +881,27 @@ export function App() {
     }
   }
 
+  /** The rates fill themselves in, so they do not count as something typed. */
+  function typedForm(form: AssetForm) {
+    return JSON.stringify({ ...form, fxRateToKrw: "", purchaseFxRateToKrw: "", maturityFxRateToKrw: "" });
+  }
+
+  function confirmDiscard() {
+    if (!isTradePanelOpen) return true;
+    const isDirty = isCashEntry ? isCashDirtyRef.current : typedForm(assetForm) !== openedFormRef.current;
+    return !isDirty || window.confirm("입력하던 내용이 사라집니다. 계속할까요?");
+  }
+
+  function openForm(form: AssetForm) {
+    openedFormRef.current = typedForm(form);
+    isCashDirtyRef.current = false;
+    setIsCashEntry(false);
+    setAssetForm(form);
+    setIsTradePanelOpen(true);
+  }
+
   function startAssetEdit(shownAsset: AssetValuation) {
+    if (!confirmDiscard()) return;
     const shownLotIds = shownAsset.lotIds ?? [shownAsset.id];
     const asset = aggregateAssetRows(currentAssets).find((item) => (item.lotIds ?? [item.id]).some((id) => shownLotIds.includes(id)));
     if (!asset) {
@@ -827,12 +913,11 @@ export function App() {
     originalFxRef.current =
       asset.currency === "USD" ? { date: asset.valuationDate, rate: asset.purchaseFxRateToKrw.toString() } : null;
     setTransactionMode("buy");
-    setTickerResults([]);
+    setTickerResults(null);
     setEditingAssetId(asset.id);
     setEditingAssetLotIds(lotIds);
     setEditingTransactionId(null);
-    setAssetForm(formFromAsset(asset, lots.length > 0 ? lots : [asset]));
-    setIsTradePanelOpen(true);
+    openForm(formFromAsset(asset, lots.length > 0 ? lots : [asset]));
     setTab("assets");
     requestTradePanelFocus();
   }
@@ -845,7 +930,7 @@ export function App() {
 
     const updateSaleRestriction = hasSaleRestrictionFormChanged(lots, form);
 
-    await Promise.all(lots.map((asset) => updateAsset(asset.id, assetLinkagePayload(asset, form, updateSaleRestriction))));
+    await updateAssets(lots.map((asset) => ({ id: asset.id, ...assetLinkagePayload(asset, form, updateSaleRestriction) })));
   }
 
   function startTransactionEdit(transaction: AssetTransaction) {
@@ -854,18 +939,18 @@ export function App() {
       return;
     }
     if (transaction.transactionType === "deposit") {
-      setStatus("입금·출금 기록은 수정할 수 없습니다. 계좌의 현금 잔액을 수정해 주세요.");
+      setStatus("입금·출금·이체·환전 기록은 수정할 수 없습니다. 삭제한 뒤 다시 기록해 주세요.");
       return;
     }
+    if (!confirmDiscard()) return;
     originalFxRef.current =
       transaction.currency === "USD" ? { date: transaction.transactionDate, rate: transaction.fxRateToKrw.toString() } : null;
     setEditingAssetId(null);
     setEditingAssetLotIds([]);
     setEditingTransactionId(transaction.id);
     setTransactionMode(transaction.transactionType);
-    setAssetForm(formFromTransaction(transaction, positions, accounts, currentAssets));
-    setTickerResults([]);
-    setIsTradePanelOpen(true);
+    openForm(formFromTransaction(transaction, positions, accounts, currentAssets));
+    setTickerResults(null);
     setTab("assets");
     requestTradePanelFocus();
   }
@@ -888,6 +973,8 @@ export function App() {
       }
       setFeedback("거래 삭제 완료");
       await load(undefined, { refreshLatest: true, allowCachedData: false });
+      // Shares that are held again may carry the price of the day they were sold.
+      if (transaction.transactionType === "sell" && transaction.ticker) void refreshAll();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "거래를 삭제하지 못했습니다.");
     }
@@ -916,15 +1003,29 @@ export function App() {
     setAssetForm(emptyAssetForm);
   }
 
-  function openNewTrade(mode: TransactionMode = "buy") {
+  function openNewTrade(mode: TransactionMode = "buy", held?: AssetPosition) {
+    if (!confirmDiscard()) return;
     setTransactionMode(mode);
     setEditingAssetId(null);
     setEditingAssetLotIds([]);
     setEditingTransactionId(null);
-    setAssetForm(emptyAssetForm);
-    setTickerResults([]);
-    setIsTradePanelOpen(true);
+    // The app may have been open since yesterday.
+    const blank = { ...emptyAssetForm, valuationDate: localDateString(), liquidFrom: localDateString() };
+    openForm(held ? formForHeldAsset(mode, blank, held) : blank);
+    setTickerResults(null);
     requestTradePanelFocus();
+  }
+
+  function openTradeFor(mode: TransactionMode, asset: AssetValuation) {
+    const lotIds = asset.lotIds ?? [asset.id];
+    const held = positions.find((position) => position.lotIds.some((id) => lotIds.includes(id)));
+    if (held) openNewTrade(mode, held);
+    else setStatus("지금은 보유하지 않은 자산입니다. 거래 등록에서 기록해 주세요.");
+  }
+
+  function finishCashFlow(message: string) {
+    setFeedback(message);
+    void load(undefined, { refreshLatest: true, allowCachedData: false });
   }
 
   function openNewAccount() {
@@ -1107,13 +1208,17 @@ export function App() {
         {feedback && <Notice message={feedback} tone="success" onDismiss={() => setFeedback("")} />}
       </div>
 
+      {(tab === "overview" || tab === "insights" || tab === "assets") && heldTypes.length > 1 && (
+        <ScopeControl held={heldTypes} value={scopeTypes} onChange={changeScope} />
+      )}
+
       {tab === "overview" && (
         <>
           <section className="heroCard">
             <div className="heroPrimary">
               <div className="heroAssetTotal">
-                <span>총 자산 현황</span>
-                <strong>{formatKrw(summary?.totalValueKrw ?? 0)}</strong>
+                <span>{shownTitle}</span>
+                <strong>{formatKrw(shownSummary?.totalValueKrw ?? 0)}</strong>
               </div>
               <dl className="heroReturns">
                 <div>
@@ -1122,14 +1227,33 @@ export function App() {
                 </div>
                 <div>
                   <dt>최근 1개월</dt>
-                  <dd className={gainClass(monthChangeKrw ?? 0)}>{monthChangeKrw === null ? "-" : compactSignedKrw(monthChangeKrw)}</dd>
+                  <dd className={gainClass(monthChange?.profitKrw ?? 0)}>
+                    {monthChange ? compactSignedKrw(monthChange.profitKrw) : "-"}
+                    {monthChange && <small>{formatSignedPercent(monthChange.profitRate)}</small>}
+                  </dd>
                 </div>
                 <div>
-                  <dt>투자 수익률</dt>
-                  <dd className={gainClass(investmentRate ?? 0)}>{formatSignedPercent(investmentRate)}</dd>
+                  <dt>보유 수익률</dt>
+                  <dd className={gainClass(holdingRate ?? 0)}>{formatSignedPercent(holdingRate)}</dd>
                 </div>
               </dl>
-              <small>손익은 환율 변화까지 포함합니다. 수익률은 주식·배당주·채권 기준입니다.</small>
+              {!scopeView && scopeViews.length > 1 && (
+                <dl className="heroScopes">
+                  {scopeViews.map((view) => {
+                    const change = assetChange(view.summary, view.history, "1m");
+                    return (
+                      <div key={view.types.join()}>
+                        <dt>{scopeTitle(view.types, heldTypes)}</dt>
+                        <dd>
+                          {compactKrw(view.summary.totalValueKrw)}
+                          {change && <small className={gainClass(change.profitKrw)}>1개월 {formatSignedPercent(change.profitRate)}</small>}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              )}
+              <small>손익은 환율 변화까지 포함합니다.{investmentLabels.length > 0 && ` 보유 수익률은 ${investmentLabels.join("·")} 기준입니다.`}</small>
             </div>
           </section>
 
@@ -1182,8 +1306,8 @@ export function App() {
             </div>
             {overviewCurrencyBreakdown && <CurrencyComposition breakdown={overviewCurrencyBreakdown} />}
             <AllocationAnalysis
-              items={summary?.byTypeDetails ?? []}
-              assets={summary?.assets ?? []}
+              items={shownSummary?.byTypeDetails ?? []}
+              assets={shownSummary?.assets ?? []}
               labels={assetLabels}
               currencyView={overviewCurrencyView}
             />
@@ -1196,14 +1320,14 @@ export function App() {
                 <span>세로축은 변화가 보이도록 맞춰, 0부터 시작하지 않을 수 있습니다.</span>
               </div>
               <div className="sectionControls trendControls">
-                <Segmented label="추이 보기 방식" options={{ total: "총자산", liquid: "현금화 가능", table: "표" }} value={trendView} onChange={setTrendView} />
+                <Segmented label="추이 보기 방식" options={{ total: "평가액", liquid: "현금화 가능", table: "표" }} value={trendView} onChange={setTrendView} />
                 <Segmented label="추이 기간" options={rangeLabels} value={range} onChange={changeRange} />
               </div>
             </div>
             {trendView !== "table" ? (
-              <TimelineChart points={history} figure={trendView === "liquid" ? "liquidValueKrw" : "totalValueKrw"} basisDate={targetDate} isUpdating={isHistoryUpdating} />
+              <TimelineChart points={shownHistory} figure={trendView === "liquid" ? "liquidValueKrw" : "totalValueKrw"} basisDate={targetDate} isUpdating={isHistoryUpdating} />
             ) : (
-              <LiquidityReleaseTable assets={summary?.assets ?? []} points={history} />
+              <LiquidityReleaseTable assets={shownSummary?.assets ?? []} points={shownHistory} />
             )}
           </section>
 
@@ -1214,16 +1338,17 @@ export function App() {
                 <span>계좌를 누르면 보유 종목을 보여 줍니다.</span>
               </div>
             </div>
-            <AccountBreakdownList items={summary?.byAccountDetails ?? []} assets={summary?.assets ?? []} currencyView={overviewCurrencyView} />
+            <AccountBreakdownList items={shownSummary?.byAccountDetails ?? []} assets={shownSummary?.assets ?? []} currencyView={overviewCurrencyView} />
           </section>
         </>
       )}
 
       {tab === "insights" && (
         <ComparisonDashboardView
-          summary={summary}
-          history={comparisonHistory}
-          transactions={transactions}
+          summary={shownSummary}
+          history={scopeView?.history ?? comparisonHistory}
+          transactions={shownTransactions}
+          title={shownTitle}
         />
       )}
 
@@ -1272,14 +1397,6 @@ export function App() {
                 options={[{ value: "all", label: "전체 계좌" }, ...accounts.map((account) => ({ value: account.id, label: account.name }))]}
                 onChange={setAssetAccountFilter}
               />
-              <Selector
-                label="분류 필터"
-                isLabelHidden
-                htmlName="assetTypeFilter"
-                value={assetTypeFilter}
-                options={[{ value: "all", label: "전체 분류" }, ...labelOptions(assetLabels)]}
-                onChange={(value) => setAssetTypeFilter(value as AssetType | "all")}
-              />
             </div>
             {isTradePanelOpen && (
               <section className="panel tradeEntryPanel" ref={tradePanelRef}>
@@ -1291,57 +1408,81 @@ export function App() {
                         ? "보유 자산의 이름, 분류, 시세 연결, 매도 제한을 고칩니다."
                         : editingTransactionId
                           ? "저장한 거래를 고치면 보유 수량과 계좌 현금도 다시 계산됩니다."
-                          : "매수, 매도, 배당을 기록합니다."}
+                          : "매수, 매도, 배당, 입출금을 기록합니다."}
                     </span>
                   </div>
                   <Button
                     label="닫기"
                     variant="secondary"
                     onClick={() => {
+                      if (!confirmDiscard()) return;
                       resetAssetForm();
                       setIsTradePanelOpen(false);
                     }}
                   />
                 </div>
-                <AssetFormView
-                  accounts={accounts}
-                  assets={currentAssets}
-                  positions={positions}
-                  mode={transactionMode}
-                  form={assetForm}
-                  isSaving={isSavingAsset}
-                  isSearchingTickers={isSearchingTickers}
-                  isLoadingFx={isLoadingFx}
-                  tickerResults={tickerResults}
-                  onModeChange={(mode) => {
-                    if (mode === transactionMode) return;
-                    setTransactionMode(mode);
-                    setEditingTransactionId(null);
-                    setTickerResults([]);
-                    setEditingAssetId(null);
-                    setEditingAssetLotIds([]);
-                    setAssetForm(emptyAssetForm);
-                  }}
-                  isAssetEdit={editingAssetId !== null}
-                  isTransactionEdit={editingTransactionId !== null}
-                  purchases={editingAssetPurchases}
-                  errors={fieldErrors}
-                  onEditPurchase={startTransactionEdit}
-                  onChange={(form) => {
-                    setAssetForm(form);
-                    setFieldErrors({});
-                  }}
-                  onSearchTicker={() => void searchTickerCandidates()}
-                  onSelectTicker={selectTicker}
-                  isAggregateAssetEdit={editingAssetLotIds.length > 1 && transactionMode === "buy"}
-                  onSubmit={submitAsset}
-                />
+                {!editingAssetId && !editingTransactionId && (
+                  <Segmented
+                    label="거래 유형"
+                    options={tradeTabLabels}
+                    value={isCashEntry ? "cash" : transactionMode}
+                    onChange={(value) => {
+                      if (value === (isCashEntry ? "cash" : transactionMode)) return;
+                      if (value !== "cash") return openNewTrade(value as TransactionMode);
+                      if (!confirmDiscard()) return;
+                      isCashDirtyRef.current = false;
+                      setIsCashEntry(true);
+                    }}
+                  />
+                )}
+                {isCashEntry ? (
+                  <CashFlowForm
+                    accounts={accounts}
+                    cashByAccount={accountCashById}
+                    onDirty={(isDirty) => {
+                      isCashDirtyRef.current = isDirty;
+                    }}
+                    onSaved={(message) => {
+                      setIsTradePanelOpen(false);
+                      setIsCashEntry(false);
+                      finishCashFlow(message);
+                    }}
+                  />
+                ) : (
+                  <AssetFormView
+                    accounts={accounts}
+                    assets={currentAssets}
+                    positions={positions}
+                    mode={transactionMode}
+                    form={assetForm}
+                    isSaving={isSavingAsset}
+                    isSearchingTickers={isSearchingTickers}
+                    isLoadingFx={isLoadingFx}
+                    tickerResults={tickerResults}
+                    isAssetEdit={editingAssetId !== null}
+                    editingTransaction={transactions.find((item) => item.id === editingTransactionId) ?? null}
+                    transactions={transactions}
+                    cashByAccount={accountCashById}
+                    purchases={editingAssetPurchases}
+                    errors={fieldErrors}
+                    onEditPurchase={startTransactionEdit}
+                    onChange={(form) => {
+                      setAssetForm(form);
+                      setFieldErrors({});
+                    }}
+                    onSearchTicker={() => void searchTickerCandidates()}
+                    onSelectTicker={selectTicker}
+                    isAggregateAssetEdit={editingAssetLotIds.length > 1 && transactionMode === "buy"}
+                    onSubmit={submitAsset}
+                  />
+                )}
               </section>
             )}
             <AssetList
               assets={filteredAssets}
               totalValueKrw={summary?.totalValueKrw ?? 0}
               showKrwForUsd={showKrwForUsd}
+              onTrade={openTradeFor}
               onEdit={startAssetEdit}
               onDelete={(asset) => void removeAsset(asset)}
             />
@@ -1407,6 +1548,9 @@ export function App() {
           accountAssetCounts={accountAssetCounts}
           accountValueById={accountValueById}
           accountCashById={accountCashById}
+          transactions={transactions}
+          onCashSaved={finishCashFlow}
+          onDeleteTransaction={(transaction) => void removeTransaction(transaction)}
           onFormChange={changeAccountForm}
           onAdd={openNewAccount}
           onCloseForm={resetAccountForm}
@@ -1449,4 +1593,14 @@ async function withCashConfirmation(save: (externalDeposit: boolean) => Promise<
     await save(true);
   }
   return true;
+}
+
+function isSameTrade(item: AssetTransaction, mode: TransactionMode, form: AssetForm) {
+  if (item.transactionType !== mode || item.transactionDate !== form.valuationDate) return false;
+  if (mode === "dividend") return item.positionKey === form.positionKey && item.amount === Number(form.currentValue);
+  const isSameAsset =
+    mode === "sell"
+      ? item.positionKey === form.positionKey
+      : item.accountId === form.accountId && (form.ticker ? item.ticker === form.ticker : item.assetName === form.name.trim());
+  return isSameAsset && item.quantity === Number(form.quantity) && item.price === Number(mode === "sell" ? form.currentValue : form.averageCost);
 }

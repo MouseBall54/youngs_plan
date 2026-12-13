@@ -26,12 +26,15 @@ const fieldLabels: Record<string, string> = {
   amountKrw: "금액",
   startDate: "시작일",
   endDate: "종료일",
-  unlockDate: "해제일"
+  unlockDate: "해제일",
+  fee: "수수료·세금",
+  date: "날짜",
+  receivedAmount: "받은 금액"
 };
 
 export function validationMessage(error: ZodError): string {
   const messages = error.issues.map((issue) =>
-    issue.code === "custom" ? issue.message : `${fieldLabels[String(issue.path.at(-1))] ?? "입력값"}: 값을 확인해 주세요.`
+    issue.code === "custom" && issue.message !== "Invalid input" ? issue.message : `${fieldLabels[String(issue.path.at(-1))] ?? "입력값"}: 값을 확인해 주세요.`
   );
   return [...new Set(messages)].join(" ");
 }

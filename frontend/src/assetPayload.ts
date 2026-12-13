@@ -9,12 +9,13 @@ import {
 import type { Account, AssetPosition, AssetTransaction, AssetValuation } from "./types";
 import { type AssetForm, chooseAccountId, emptyAssetForm, type TransactionMode } from "./model";
 import { assetAggregationKey } from "./assetRows";
-import { toNumberOrNull } from "./format";
+import { isFixedType, localDateString, toNumberOrNull } from "./format";
 
 export function numericAssetForm(mode: TransactionMode, form: AssetForm) {
   const hasFxRate = form.currency !== "KRW" || form.market === "other";
 
   return normalizeNumberFields(form, {
+    fee: "수수료·세금",
     ...(mode === "buy" && { averageCost: "매수 단가" }),
     currentValue: mode === "sell" ? "매도 단가" : mode === "dividend" ? "배당금" : "현재가·평가액",
     ...(mode !== "dividend" && { quantity: "수량" }),
@@ -26,6 +27,8 @@ export function numericAssetForm(mode: TransactionMode, form: AssetForm) {
 
 export function checkAssetForm(mode: TransactionMode, input: AssetForm, isPurchaseLocked: boolean) {
   const { form, errors: numberErrors } = numericAssetForm(mode, input);
+  // A house is bought whole; there is no quantity to ask for.
+  if (mode === "buy" && isFixedType(form.type) && form.averageCost !== "" && form.quantity === "") form.quantity = "1";
   const errors: FieldErrors = {};
   const require = (field: keyof AssetForm, isValid: boolean, message: string) => {
     if (!isValid) errors[field] = message;
@@ -33,6 +36,7 @@ export function checkAssetForm(mode: TransactionMode, input: AssetForm, isPurcha
   const isPositive = (value: string) => Number(value) > 0;
 
   require("valuationDate", Boolean(form.valuationDate), "날짜를 입력해 주세요.");
+  if (form.valuationDate > localDateString()) errors.valuationDate = "오늘보다 뒤의 날짜는 입력할 수 없습니다.";
   if (form.currency === "USD") require("fxRateToKrw", Number(form.fxRateToKrw) > 1, "환율을 입력해 주세요.");
 
   if (mode !== "buy") {
@@ -48,8 +52,8 @@ export function checkAssetForm(mode: TransactionMode, input: AssetForm, isPurcha
   if (form.isSaleRestricted) require("liquidFrom", Boolean(form.liquidFrom), "매도 가능일을 입력해 주세요.");
   if (!isPurchaseLocked) {
     if (form.currency === "USD") require("purchaseFxRateToKrw", Number(form.purchaseFxRateToKrw) > 1, "매수 환율을 입력해 주세요.");
-    if (form.type === "stock" || form.type === "dividend" || form.quantity !== "" || form.averageCost !== "") {
-      require("averageCost", form.averageCost !== "", "매수 단가를 입력해 주세요.");
+    if (form.type === "stock" || form.type === "dividend" || isFixedType(form.type) || form.quantity !== "" || form.averageCost !== "") {
+      require("averageCost", form.averageCost !== "", isFixedType(form.type) ? "매수 금액을 입력해 주세요." : "매수 단가를 입력해 주세요.");
       require("quantity", isPositive(form.quantity), "수량을 입력해 주세요.");
     } else {
       require("currentValue", form.currentValue !== "", "평가액을 입력해 주세요.");
@@ -59,7 +63,8 @@ export function checkAssetForm(mode: TransactionMode, input: AssetForm, isPurcha
 }
 
 export function assetPayload(form: AssetForm) {
-  const { isSaleRestricted, ...payload } = form;
+  // Fee and cash belong to the trade, not to the asset.
+  const { isSaleRestricted, fee: _fee, creditCash: _creditCash, ...payload } = form;
   const isKrwAsset = form.currency === "KRW" && form.market !== "other";
 
   return {
@@ -124,6 +129,8 @@ export function buyTransactionPayload(form: AssetForm) {
     quantity: payload.quantity,
     price: payload.averageCost,
     amount,
+    fee: toNumberOrNull(form.fee) ?? 0,
+    creditCash: form.creditCash,
     currentValue: payload.currentValue ?? payload.averageCost,
     transactionDate: payload.valuationDate,
     purchaseFxRateToKrw: payload.purchaseFxRateToKrw,
@@ -144,6 +151,8 @@ export function sellTransactionPayload(form: AssetForm) {
     positionKey: form.positionKey,
     quantity: toNumberOrNull(form.quantity),
     price: toNumberOrNull(form.currentValue),
+    fee: toNumberOrNull(form.fee) ?? 0,
+    creditCash: form.creditCash,
     currency: form.currency,
     fxRateToKrw: Number(form.fxRateToKrw || 1),
     transactionDate: form.valuationDate,
@@ -156,6 +165,7 @@ export function dividendTransactionPayload(form: AssetForm) {
     transactionType: "dividend",
     positionKey: form.positionKey,
     amount: toNumberOrNull(form.currentValue),
+    fee: toNumberOrNull(form.fee) ?? 0,
     currency: form.currency,
     fxRateToKrw: Number(form.fxRateToKrw || 1),
     transactionDate: form.valuationDate,
@@ -177,6 +187,7 @@ export function formFromAsset(asset: AssetValuation, lots: AssetValuation[] = [a
     quantity: asset.quantity?.toString() ?? "",
     averageCost: asset.averageCost?.toString() ?? "",
     currentValue: asset.currentValue?.toString() ?? "",
+    fee: "",
     valuationDate: asset.valuationDate,
     purchaseFxRateToKrw: asset.purchaseFxRateToKrw.toString(),
     fxRateToKrw: asset.fxRateToKrw.toString(),
@@ -229,8 +240,8 @@ export function formFromTransaction(transaction: AssetTransaction, positions: As
   return {
     ...base,
     accountId: transaction.accountId || base.accountId || chooseAccountId(accounts),
-    type: linkedAsset?.type ?? position?.type ?? base.type,
-    market: linkedAsset?.market ?? position?.market ?? base.market,
+    type: linkedAsset?.type ?? position?.type ?? transaction.assetType ?? base.type,
+    market: linkedAsset?.market ?? position?.market ?? transaction.assetMarket ?? base.market,
     name: linkedAsset?.name ?? position?.name ?? transaction.assetName ?? "",
     ticker: linkedAsset?.ticker ?? position?.ticker ?? transaction.ticker ?? "",
     currency: transaction.currency,
@@ -238,10 +249,11 @@ export function formFromTransaction(transaction: AssetTransaction, positions: As
     averageCost: transaction.transactionType === "buy" ? transaction.price?.toString() ?? "" : base.averageCost,
     currentValue:
       transaction.transactionType === "buy"
-        ? linkedAsset?.currentValue?.toString() ?? transaction.price?.toString() ?? ""
+        ? (linkedAsset?.type === "cash" ? transaction.amount : linkedAsset?.currentValue)?.toString() ?? transaction.price?.toString() ?? ""
         : transaction.transactionType === "dividend"
           ? transaction.amount?.toString() ?? ""
           : transaction.price?.toString() ?? "",
+    fee: transaction.fee ? transaction.fee.toString() : "",
     valuationDate: transaction.transactionDate,
     fxRateToKrw: transaction.transactionType === "buy" ? linkedAsset?.fxRateToKrw.toString() ?? transaction.fxRateToKrw.toString() : transaction.fxRateToKrw.toString(),
     purchaseFxRateToKrw:
@@ -251,5 +263,25 @@ export function formFromTransaction(transaction: AssetTransaction, positions: As
     creditCash: transaction.affectsCash,
     assetId: transaction.assetId ?? base.assetId,
     positionKey: transaction.positionKey ?? base.positionKey
+  };
+}
+
+/** A new trade of something already held: only price, quantity and date are left to fill in. */
+export function formForHeldAsset(mode: TransactionMode, base: AssetForm, position: AssetPosition): AssetForm {
+  if (mode !== "buy") {
+    const form = formFromSelectedPosition(base, [position], position.positionKey);
+    return mode === "sell" && isFixedType(position.type) ? { ...form, quantity: position.quantity?.toString() ?? "" } : form;
+  }
+  return {
+    ...base,
+    accountId: position.accountId,
+    type: position.type,
+    name: position.name,
+    market: position.market,
+    ticker: position.ticker ?? "",
+    currency: position.currency,
+    currentValue: position.ticker ? position.currentValue?.toString() ?? "" : "",
+    maturityDate: position.maturityDate ?? "",
+    maturityCurrency: position.maturityCurrency ?? position.currency
   };
 }

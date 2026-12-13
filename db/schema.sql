@@ -20,7 +20,7 @@ ALTER TABLE asset_accounts
 CREATE TABLE IF NOT EXISTS asset_items (
   id text PRIMARY KEY,
   account_id text NOT NULL REFERENCES asset_accounts(id) ON DELETE CASCADE,
-  type text NOT NULL CHECK (type IN ('stock', 'real_estate', 'cash', 'bond', 'dividend')),
+  type text NOT NULL CHECK (type IN ('stock', 'real_estate', 'cash', 'bond', 'dividend', 'savings')),
   name text NOT NULL,
   market text NOT NULL DEFAULT 'domestic' CHECK (market IN ('domestic', 'us', 'other')),
   ticker text,
@@ -62,7 +62,7 @@ ALTER TABLE asset_items
 
 ALTER TABLE asset_items
   DROP CONSTRAINT IF EXISTS asset_items_type_check,
-  ADD CONSTRAINT asset_items_type_check CHECK (type IN ('stock', 'real_estate', 'cash', 'bond', 'dividend'));
+  ADD CONSTRAINT asset_items_type_check CHECK (type IN ('stock', 'real_estate', 'cash', 'bond', 'dividend', 'savings'));
 
 DO $$
 BEGIN
@@ -179,6 +179,10 @@ CREATE TABLE IF NOT EXISTS asset_transactions (
 
 ALTER TABLE asset_transactions
   ADD COLUMN IF NOT EXISTS position_key text;
+
+-- Commission and tax, in the currency of the trade.
+ALTER TABLE asset_transactions
+  ADD COLUMN IF NOT EXISTS fee numeric NOT NULL DEFAULT 0;
 
 ALTER TABLE asset_transactions
   DROP CONSTRAINT IF EXISTS asset_transactions_transaction_type_check,

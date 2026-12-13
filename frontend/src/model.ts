@@ -217,6 +217,7 @@ export type AssetForm = {
   quantity: string;
   averageCost: string;
   currentValue: string;
+  fee: string;
   valuationDate: string;
   purchaseFxRateToKrw: string;
   fxRateToKrw: string;
@@ -244,6 +245,7 @@ export const emptyAssetForm: AssetForm = {
   quantity: "",
   averageCost: "",
   currentValue: "",
+  fee: "",
   valuationDate: today,
   purchaseFxRateToKrw: "1",
   fxRateToKrw: "1",

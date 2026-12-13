@@ -5,23 +5,23 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { FormEvent } from "react";
 import { Plus } from "lucide-react";
-import { estimateFifoSale, type FieldErrors } from "./assetFormState";
+import { estimateFifoSale, type FieldErrors, holdingAfterTrade, lotsBeforeSale } from "./assetFormState";
 import type { Account, AssetMarket, AssetPosition, AssetTransaction, AssetType, AssetValuation, TickerSearchResult } from "./types";
 import {
   assetLabels,
-  editableTransactionLabels,
   formatKrw,
-  formatPercent,
   formatQuantity,
   formatSignedKrw,
+  formatSignedPercent,
   gainClass,
+  isFixedType,
   marketLabels,
   quantityInputValue,
   toNumberOrNull,
   transactionLabels
 } from "./format";
-import type { AssetForm, TransactionMode } from "./model";
-import { DateField, errorStatus, FormError, labelOptions, Segmented } from "./ui";
+import type { AccountCashSummary, AssetForm, TransactionMode } from "./model";
+import { DateField, errorStatus, FormError, labelOptions } from "./ui";
 import { estimateMaturityGain, formatNativeAmount } from "./assetRows";
 import { formFromSelectedPosition, numericAssetForm } from "./assetPayload";
 
@@ -36,11 +36,12 @@ export function AssetFormView({
   isLoadingFx,
   isAggregateAssetEdit,
   isAssetEdit,
-  isTransactionEdit,
+  editingTransaction,
+  transactions,
+  cashByAccount,
   purchases,
   errors,
   tickerResults,
-  onModeChange,
   onChange,
   onSearchTicker,
   onSelectTicker,
@@ -57,11 +58,13 @@ export function AssetFormView({
   isLoadingFx: boolean;
   isAggregateAssetEdit: boolean;
   isAssetEdit: boolean;
-  isTransactionEdit: boolean;
+  editingTransaction: AssetTransaction | null;
+  transactions: AssetTransaction[];
+  cashByAccount: Map<string, AccountCashSummary>;
   purchases: AssetTransaction[];
   errors: FieldErrors;
-  tickerResults: TickerSearchResult[];
-  onModeChange: (mode: TransactionMode) => void;
+  /** Null until a search has finished. */
+  tickerResults: TickerSearchResult[] | null;
   onChange: (form: AssetForm) => void;
   onSearchTicker: () => void;
   onSelectTicker: (ticker: TickerSearchResult) => void;
@@ -69,20 +72,23 @@ export function AssetFormView({
   onSubmit: (event: FormEvent) => void;
 }) {
   const selectedPosition = positions.find((position) => position.positionKey === form.positionKey) ?? null;
+  const isTransactionEdit = editingTransaction !== null;
   const { form: numericForm } = numericAssetForm(mode, form);
+  const ownLots = mode === "sell" ? editingTransaction?.lots ?? [] : [];
   const estimatedSale =
-    mode === "sell" && selectedPosition
+    mode === "sell" && (selectedPosition || ownLots.length > 0)
       ? estimateFifoSale(
-          assets.filter((asset) => selectedPosition.lotIds.includes(asset.id)),
+          lotsBeforeSale(assets.filter((asset) => selectedPosition?.lotIds.includes(asset.id)), ownLots),
           {
+            fee: toNumberOrNull(numericForm.fee) ?? 0,
             date: form.valuationDate,
             quantity: toNumberOrNull(numericForm.quantity) ?? 0,
             price: toNumberOrNull(numericForm.currentValue) ?? 0,
-            fxRateToKrw: Number(numericForm.fxRateToKrw || selectedPosition.fxRateToKrw || 1)
+            fxRateToKrw: Number(numericForm.fxRateToKrw || selectedPosition?.fxRateToKrw || 1)
           }
         )
       : null;
-  const estimatedDividend = mode === "dividend" ? toNumberOrNull(numericForm.currentValue) ?? 0 : 0;
+  const estimatedDividend = mode === "dividend" ? (toNumberOrNull(numericForm.currentValue) ?? 0) - (toNumberOrNull(numericForm.fee) ?? 0) : 0;
   const fxRate = Number(numericForm.fxRateToKrw || selectedPosition?.fxRateToKrw || 1);
   const hasForeignCurrency = form.currency !== "KRW";
   const fxRateLabel = mode === "sell" ? "매도 환율" : mode === "dividend" ? "배당 환율" : "현재 환율";
@@ -90,9 +96,20 @@ export function AssetFormView({
   // A lot's quantity, price, date and rate belong to its buy record and are edited there.
   const isPurchaseLocked = isAssetEdit && purchases.length > 0;
   const valueLabel =
-    mode === "dividend" ? "배당금" : mode === "sell" ? "매도 단가" : form.ticker || form.quantity ? "현재가" : form.type === "cash" ? "잔액" : "평가액";
+    mode === "dividend" ? "배당금" : mode === "sell" ? "매도 단가" : form.type === "cash" ? "잔액" : isFixedType(form.type) ? "현재 평가액" : "현재가";
+  const isWholeAsset = isFixedType(form.type) && (form.quantity === "" || Number(form.quantity) === 1);
+  // With a ticker the price comes from the market; asking for it would only invite a stale number.
+  const needsValue = mode !== "buy" || isAssetEdit || !form.ticker;
+  const needsPurchase = mode === "buy" && !isPurchaseLocked && form.type !== "cash";
+  const hasTradeMoney = !isAssetEdit && form.type !== "cash";
+  const soldOutPositions = mode === "dividend" && !isTransactionEdit ? listSoldOutPositions(transactions, positions) : [];
+  const tradablePositions = positions.filter((position) => position.type !== "cash" && (mode !== "dividend" || position.type !== "real_estate"));
+  const isOddCurrency = form.market === "other" || form.currency !== (form.market === "us" ? "USD" : "KRW");
   const isLinkOnlyEdit = isAggregateAssetEdit && mode === "buy";
-  const sellAllQuantity = mode === "sell" ? selectedPosition?.quantity ?? null : null;
+  const sellAllQuantity =
+    mode === "sell" && (selectedPosition || ownLots.length > 0)
+      ? (selectedPosition?.quantity ?? 0) + ownLots.reduce((sum, lot) => sum + lot.quantity, 0)
+      : null;
   const isSellAllSelected =
     sellAllQuantity !== null && Math.abs((toNumberOrNull(numericForm.quantity) ?? -1) - sellAllQuantity) < 0.000001;
   const canSellAll = sellAllQuantity !== null && sellAllQuantity > 0 && !isLinkOnlyEdit;
@@ -102,31 +119,7 @@ export function AssetFormView({
       {isLinkOnlyEdit && (
         <div className="formNotice">여러 번 나눠 산 자산입니다. 분류, 시장, 티커, 통화, 매도 제한만 한꺼번에 바뀝니다.</div>
       )}
-      {!isAssetEdit && !isTransactionEdit && (
-        <section className="formSection">
-          <div className="formStepHeader">
-            <span>1</span>
-            <div>
-              <strong>거래 유형</strong>
-              <p>매수, 매도, 배당 중 하나를 선택합니다.</p>
-            </div>
-          </div>
-          <div className="transactionMode">
-            <Segmented label="거래 유형" options={editableTransactionLabels} value={mode} onChange={(value) => onModeChange(value as TransactionMode)} />
-          </div>
-        </section>
-      )}
-
       <section className="formSection">
-        <div className="formStepHeader">
-          <span>2</span>
-          <div>
-            <strong>{isAssetEdit ? "자산 정보" : "대상"}</strong>
-            <p>
-              {isAssetEdit ? "이름, 분류, 시세 연결을 바꿉니다." : mode === "buy" ? "계좌와 자산 정보를 입력합니다." : "거래할 보유 자산을 선택합니다."}
-            </p>
-          </div>
-        </div>
         {mode !== "buy" ? (
           <>
             <Selector
@@ -139,13 +132,25 @@ export function AssetFormView({
               value={form.positionKey || undefined}
               options={[
                 ...(form.positionKey && !selectedPosition ? [{ value: form.positionKey, label: form.name || "기존 거래 포지션" }] : []),
-                ...positions.map((position) => ({
+                ...tradablePositions.map((position) => ({
                   value: position.positionKey,
                   label: `${position.name} · ${position.accountName}${position.ticker ? ` · ${position.ticker}` : ""}`,
                   description: `${position.quantity?.toLocaleString("ko-KR") ?? "-"}주 · 평균 ${formatNativeAmount(position.averageCost ?? 0, position.currency)}`
+                })),
+                ...soldOutPositions.map((sold) => ({
+                  value: sold.positionKey!,
+                  label: `${sold.assetName} · ${sold.accountName}`,
+                  description: "모두 판 종목"
                 }))
               ]}
-              onChange={(value) => onChange(formFromSelectedPosition(form, positions, value))}
+              onChange={(value) => {
+                const sold = soldOutPositions.find((item) => item.positionKey === value);
+                onChange(
+                  sold
+                    ? { ...form, positionKey: value, accountId: sold.accountId, type: sold.assetType ?? "stock", name: sold.assetName ?? "", market: sold.assetMarket ?? "domestic", currency: sold.currency, fxRateToKrw: "1" }
+                    : formFromSelectedPosition(form, positions, value)
+                );
+              }}
             />
             {selectedPosition && (
               <div className="holdingSnapshot">
@@ -160,7 +165,45 @@ export function AssetFormView({
           </>
         ) : (
           <>
-            <div className="formGrid three">
+            <div className="searchField">
+              <TextInput
+                label="종목·자산 이름"
+                status={errorStatus(errors.name)}
+                htmlName="assetName"
+                placeholder="예: 애플, 삼성전자"
+                value={form.name}
+                isDisabled={isLinkOnlyEdit}
+                onKeyDown={(event) => {
+                    if (event.key === "Enter" && form.name.trim().length >= 2 && !form.ticker && !isSearchingTickers) {
+                      event.preventDefault();
+                      onSearchTicker();
+                    }
+                  }}
+                onChange={(value) => onChange({ ...form, name: value, ...(!isAssetEdit && !isTransactionEdit && { ticker: "" }) })}
+              />
+              <Button
+                label={isSearchingTickers ? "검색 중" : "종목 검색"}
+                variant="secondary"
+                isDisabled={form.name.trim().length < 2 || isSearchingTickers}
+                onClick={onSearchTicker}
+              />
+            </div>
+            {tickerResults && tickerResults.length > 0 && (
+              <div className="tickerResults">
+                {tickerResults.map((ticker) => (
+                  <button key={`${ticker.symbol}-${ticker.exchange ?? ""}`} type="button" onClick={() => onSelectTicker(ticker)}>
+                    <strong>{ticker.symbol}</strong>
+                    <span>
+                      {ticker.name} · {ticker.exchange ?? marketLabels[ticker.market]} · {ticker.currency}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {tickerResults?.length === 0 && !form.ticker && !isSearchingTickers && (form.type === "stock" || form.type === "dividend") && (
+              <p className="fieldHelp">찾은 종목이 없습니다. 이대로 저장하면 시세가 자동으로 바뀌지 않습니다.</p>
+            )}
+            <div className="formGrid two">
               <Selector
                 label="계좌"
                 status={errorStatus(errors.accountId)}
@@ -187,6 +230,15 @@ export function AssetFormView({
                   });
                 }}
               />
+            </div>
+            <details className="formMore" open={isAssetEdit || form.market === "other" || Boolean(errors.ticker || errors.currency) || undefined}>
+              <summary>
+                시장·티커
+                <small>
+                  {marketLabels[form.market]} · {form.ticker || "시세 연결 없음"} · {form.currency}
+                </small>
+              </summary>
+              <div className="formGrid two">
               <Selector
                 label="시장"
                 htmlName="market"
@@ -197,51 +249,14 @@ export function AssetFormView({
                   onChange({
                     ...form,
                     market,
-                    currency: market === "us" ? "USD" : form.currency === "USD" ? "KRW" : form.currency,
-                    maturityCurrency: market === "us" ? "USD" : form.currency === "USD" ? "KRW" : form.maturityCurrency,
+                    currency: market === "us" ? "USD" : "KRW",
+                    maturityCurrency: market === "us" ? "USD" : "KRW",
                     purchaseFxRateToKrw: market === "us" ? form.purchaseFxRateToKrw : "1",
                     fxRateToKrw: market === "us" ? form.fxRateToKrw : "1",
                     maturityFxRateToKrw: market === "us" ? form.maturityFxRateToKrw : "1"
                   });
                 }}
               />
-            </div>
-            <div className="searchField">
-              <TextInput
-                label="자산명"
-                status={errorStatus(errors.name)}
-                htmlName="assetName"
-                placeholder="종목명이나 자산 이름"
-                value={form.name}
-                isDisabled={isLinkOnlyEdit}
-                onKeyDown={(event) => {
-                    if (event.key === "Enter" && form.name.trim().length >= 2 && !isSearchingTickers) {
-                      event.preventDefault();
-                      onSearchTicker();
-                    }
-                  }}
-                onChange={(value) => onChange({ ...form, name: value })}
-              />
-              <Button
-                label={isSearchingTickers ? "검색 중" : "종목 검색"}
-                variant="secondary"
-                isDisabled={form.name.trim().length < 2 || isSearchingTickers}
-                onClick={onSearchTicker}
-              />
-            </div>
-            {tickerResults.length > 0 && (
-              <div className="tickerResults">
-                {tickerResults.map((ticker) => (
-                  <button key={`${ticker.symbol}-${ticker.exchange ?? ""}`} type="button" onClick={() => onSelectTicker(ticker)}>
-                    <strong>{ticker.symbol}</strong>
-                    <span>
-                      {ticker.name} · {ticker.exchange ?? marketLabels[ticker.market]} · {ticker.currency}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="formGrid two">
               <TextInput
                 label="티커 (시세 연결)"
                 status={errorStatus(errors.ticker)}
@@ -250,6 +265,7 @@ export function AssetFormView({
                 value={form.ticker}
                 onChange={(value) => onChange({ ...form, ticker: value.toUpperCase() })}
               />
+                {isOddCurrency && (
               <TextInput
                 label="통화"
                 status={errorStatus(errors.currency)}
@@ -264,24 +280,19 @@ export function AssetFormView({
                     });
                   }}
               />
-            </div>
+                )}
+              </div>
+            </details>
           </>
         )}
       </section>
 
       {!isLinkOnlyEdit && (
         <section className="formSection">
-          <div className="formStepHeader">
-            <span>3</span>
-            <div>
-              <strong>{isPurchaseLocked ? "현재가" : "금액"}</strong>
-              <p>{isPurchaseLocked ? "티커가 있으면 새로고침할 때 자동으로 바뀝니다." : "단가, 수량, 환율을 입력합니다."}</p>
-            </div>
-          </div>
           <div className="priceQuantityGrid">
-            {mode === "buy" && !isPurchaseLocked && (
+            {needsPurchase && (
               <TextInput
-                label="매수 단가"
+                label={isWholeAsset ? "매수 금액" : "매수 단가"}
                 status={errorStatus(errors.averageCost)}
                 htmlName="averageCost"
                 inputMode="decimal"
@@ -289,7 +300,7 @@ export function AssetFormView({
                 onChange={(value) => onChange({ ...form, averageCost: value })}
               />
             )}
-            {mode !== "dividend" && !isPurchaseLocked && (
+            {mode !== "dividend" && !isPurchaseLocked && form.type !== "cash" && !(mode === "buy" && isWholeAsset) && (
               <div className={mode === "sell" ? "sellQuantityControl" : undefined}>
                 <TextInput
                   label="수량"
@@ -314,15 +325,28 @@ export function AssetFormView({
                 )}
               </div>
             )}
+            {needsValue && (
             <TextInput
-              label={mode === "buy" && form.quantity && !isPurchaseLocked ? `${valueLabel} (비우면 매수 단가)` : valueLabel}
+              label={needsPurchase ? `${valueLabel} (선택)` : valueLabel}
               status={errorStatus(errors.currentValue)}
               htmlName={mode === "dividend" ? "dividendAmount" : mode === "sell" ? "sellPrice" : "currentValue"}
               inputMode="decimal"
               value={form.currentValue}
               onChange={(value) => onChange({ ...form, currentValue: value })}
             />
+            )}
+            {hasTradeMoney && (
+              <TextInput
+                label={`수수료·세금 (선택)`}
+                status={errorStatus(errors.fee)}
+                htmlName="fee"
+                inputMode="decimal"
+                value={form.fee}
+                onChange={(value) => onChange({ ...form, fee: value })}
+              />
+            )}
           </div>
+          {isPurchaseLocked && !form.ticker && <p className="fieldHelp">오늘의 값으로 저장합니다. 지난 날짜의 값은 그대로 남습니다.</p>}
           {hasForeignCurrency && (
             <>
               <div className="formGrid equal">
@@ -352,13 +376,6 @@ export function AssetFormView({
       )}
 
       <section className="formSection">
-        <div className="formStepHeader">
-          <span>4</span>
-          <div>
-            <strong>{isAssetEdit ? "매도 제한과 메모" : "날짜와 조건"}</strong>
-            <p>{mode === "buy" ? "바로 팔 수 없는 자산이면 매도 제한을 켭니다." : "거래한 날짜를 입력합니다."}</p>
-          </div>
-        </div>
         {!isLinkOnlyEdit && !isPurchaseLocked && (
           <DateField
             label={mode === "sell" ? "매도일" : mode === "dividend" ? "배당일" : "매수일"}
@@ -367,9 +384,10 @@ export function AssetFormView({
             onChange={(value) => onChange({ ...form, valuationDate: value })}
           />
         )}
-        {mode === "dividend" && (
+        {hasTradeMoney && (
           <CheckboxInput
-            label="계좌 현금에 더하기"
+            label={mode === "buy" ? "계좌 현금에서 빼기" : "계좌 현금에 더하기"}
+            description={mode === "buy" ? "예전부터 갖고 있던 자산이면 끄세요." : undefined}
             htmlName="creditCash"
             value={form.creditCash}
             onChange={(checked) => onChange({ ...form, creditCash: checked })}
@@ -377,26 +395,6 @@ export function AssetFormView({
         )}
         {mode === "buy" && (
           <>
-            <CheckboxInput
-              label="매도 제한"
-              htmlName="isSaleRestricted"
-              value={form.isSaleRestricted}
-              onChange={(checked) =>
-                  onChange({
-                    ...form,
-                    isSaleRestricted: checked,
-                    liquidFrom: checked ? form.liquidFrom : form.valuationDate
-                  })
-                }
-            />
-            {form.isSaleRestricted && (
-              <DateField
-                label="매도 가능일"
-                error={errors.liquidFrom}
-                value={form.liquidFrom}
-                onChange={(value) => onChange({ ...form, liquidFrom: value })}
-              />
-            )}
             {form.type === "bond" && !isLinkOnlyEdit && (
               <div className="maturityPanel">
                 <CheckboxInput
@@ -443,15 +441,41 @@ export function AssetFormView({
             )}
           </>
         )}
+        <details className="formMore" open={isAssetEdit || form.isSaleRestricted || Boolean(form.notes) || undefined}>
+          <summary>{mode === "buy" ? "매도 제한·메모" : "메모"}</summary>
+          {mode === "buy" && (
+            <>
+            <CheckboxInput
+              label="매도 제한"
+              htmlName="isSaleRestricted"
+              value={form.isSaleRestricted}
+              onChange={(checked) =>
+                  onChange({
+                    ...form,
+                    isSaleRestricted: checked,
+                    liquidFrom: checked ? form.liquidFrom : form.valuationDate
+                  })
+                }
+            />
+            {form.isSaleRestricted && (
+              <DateField
+                label="매도 가능일"
+                error={errors.liquidFrom}
+                value={form.liquidFrom}
+                onChange={(value) => onChange({ ...form, liquidFrom: value })}
+              />
+            )}
+            </>
+          )}
         {!isLinkOnlyEdit && (
           <TextArea label="메모" htmlName="notes" value={form.notes} onChange={(value) => onChange({ ...form, notes: value })} />
         )}
+        </details>
       </section>
 
       {isPurchaseLocked && (
         <section className="formSection">
           <div className="formStepHeader">
-            <span>5</span>
             <div>
               <strong>매수 기록 {purchases.length.toLocaleString("ko-KR")}건</strong>
               <p>수량, 매수 단가, 매수일, 매수 환율은 매수 기록에서 고칩니다.</p>
@@ -476,7 +500,9 @@ export function AssetFormView({
         <TradeSaveSummary
           mode={mode}
           form={numericForm}
-          selectedPosition={selectedPosition}
+          positions={positions}
+          cashByAccount={cashByAccount}
+          isEdit={isTransactionEdit}
           estimatedSellGain={estimatedSale?.gainKrw ?? null}
           estimatedSellRate={estimatedSale?.rate ?? null}
           estimatedDividendKrw={estimatedDividend * fxRate}
@@ -502,70 +528,95 @@ export function AssetFormView({
   );
 }
 
+/** Sold out positions still receive dividends; they only live on in their trades. */
+function listSoldOutPositions(transactions: AssetTransaction[], positions: AssetPosition[]) {
+  const seen = new Set(positions.map((position) => position.positionKey));
+  return transactions.filter((item) => {
+    if (item.transactionType !== "sell" || !item.positionKey || seen.has(item.positionKey)) return false;
+    seen.add(item.positionKey);
+    return true;
+  });
+}
+
 function TradeSaveSummary({
   mode,
   form,
-  selectedPosition,
+  positions,
+  cashByAccount,
+  isEdit,
   estimatedSellGain,
   estimatedSellRate,
   estimatedDividendKrw
 }: {
   mode: TransactionMode;
   form: AssetForm;
-  selectedPosition: AssetPosition | null;
+  positions: AssetPosition[];
+  cashByAccount: Map<string, AccountCashSummary>;
+  isEdit: boolean;
   estimatedSellGain: number | null;
   estimatedSellRate: number | null;
   estimatedDividendKrw: number;
 }) {
-  const quantity = toNumberOrNull(form.quantity);
-  const unitValue = toNumberOrNull(form.currentValue);
-  const averageCost = toNumberOrNull(form.averageCost);
-  const fxRate = Number(form.fxRateToKrw || 1);
-  const buyAmount = quantity !== null && averageCost !== null ? quantity * averageCost * fxRate : (unitValue ?? 0) * fxRate;
-  const sellAmount = (quantity ?? 0) * (unitValue ?? 0) * fxRate;
+  const unitValue = toNumberOrNull(form.currentValue) ?? 0;
+  const quantity = toNumberOrNull(form.quantity) ?? (isFixedType(form.type) ? 1 : 0);
+  const price = mode === "buy" ? toNumberOrNull(form.averageCost) ?? 0 : unitValue;
+  const fee = toNumberOrNull(form.fee) ?? 0;
+  const amount = mode === "dividend" || form.type === "cash" ? unitValue : quantity * price;
+  const fxRate = Number((mode === "buy" ? form.purchaseFxRateToKrw : form.fxRateToKrw) || 1);
+  const held = positions.find((position) =>
+    mode !== "buy"
+      ? position.positionKey === form.positionKey
+      : position.accountId === form.accountId &&
+        (form.ticker ? position.ticker?.toUpperCase() === form.ticker && position.market === form.market : !position.ticker && position.type === form.type && position.name === form.name.trim())
+  );
+  const accountCash = cashByAccount.get(form.accountId);
+  const cash = !form.creditCash || form.type === "cash" || !form.accountId ? null : (form.currency === "USD" ? accountCash?.cashUsd : accountCash?.cashKrw) ?? 0;
+  // While editing, today's holdings already include this trade.
+  const after = isEdit || amount <= 0 ? null : holdingAfterTrade(mode, held ? { quantity: held.quantity ?? 0, averageCost: held.averageCost ?? 0 } : null, { quantity, price, amount, fee }, cash);
 
   return (
     <section className="tradePreview saveSummary" aria-label="저장 전 요약">
-      <div className="formStepHeader">
-        <span>5</span>
-        <div>
-          <strong>저장 전 요약</strong>
-          <p>{transactionLabels[mode]} 저장 후 반영될 금액을 확인합니다.</p>
-        </div>
-      </div>
+      <strong>저장 전 요약</strong>
       <dl>
         <div>
           <dt>대상</dt>
-          <dd>{mode === "buy" ? form.name || "자산명 미입력" : selectedPosition?.name ?? "보유 자산 미선택"}</dd>
+          <dd>{form.name || "미입력"}</dd>
         </div>
-        <div>
-          <dt>거래일</dt>
-          <dd>{form.valuationDate}</dd>
-        </div>
-        {mode === "buy" && (
+        {mode !== "dividend" && (
           <div>
-            <dt>매수 금액</dt>
-            <dd>{formatKrw(Math.round(buyAmount))}</dd>
+            <dt>{transactionLabels[mode]} 금액</dt>
+            <dd>
+              {form.currency !== "KRW" && `${formatNativeAmount(amount, form.currency)} · `}
+              {formatKrw(Math.round(amount * fxRate))}
+            </dd>
           </div>
         )}
         {mode === "sell" && (
-          <>
-            <div>
-              <dt>매도 금액</dt>
-              <dd>{formatKrw(Math.round(sellAmount))}</dd>
-            </div>
-            <div>
-              <dt>예상 손익</dt>
-              <dd className={gainClass(estimatedSellGain ?? 0)}>
-                {formatSignedKrw(estimatedSellGain ?? 0)} · {formatPercent(estimatedSellRate)}
-              </dd>
-            </div>
-          </>
+          <div>
+            <dt>예상 손익</dt>
+            <dd className={gainClass(estimatedSellGain ?? 0)}>
+              {estimatedSellGain === null ? "-" : `${formatSignedKrw(estimatedSellGain)} · ${formatSignedPercent(estimatedSellRate)}`}
+            </dd>
+          </div>
         )}
         {mode === "dividend" && (
           <div>
             <dt>배당 수익</dt>
             <dd>{formatKrw(Math.round(estimatedDividendKrw))}</dd>
+          </div>
+        )}
+        {after && mode !== "dividend" && form.type !== "cash" && !isFixedType(form.type) && (
+          <div>
+            <dt>저장 후 보유</dt>
+            <dd>
+              {formatQuantity(after.quantity)}주{after.quantity > 0 && ` · 평균 ${formatNativeAmount(after.averageCost, form.currency)}`}
+            </dd>
+          </div>
+        )}
+        {after && after.cash !== null && (
+          <div>
+            <dt>저장 후 계좌 현금</dt>
+            <dd>{after.cash < 0 ? `${formatNativeAmount(-after.cash, form.currency)} 부족` : formatNativeAmount(after.cash, form.currency)}</dd>
           </div>
         )}
       </dl>

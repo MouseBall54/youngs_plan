@@ -3,8 +3,10 @@ import {
   assetSaleRestrictionFormState,
   estimateFifoSale,
   hasSaleRestrictionFormChanged,
+  holdingAfterTrade,
   liquidFromForSaleRestrictionForm,
   liquidFromForSaleRestrictionLot,
+  lotsBeforeSale,
   normalizeNumberFields,
   originalFxRate,
   purchaseFxRateForLot
@@ -176,5 +178,21 @@ describe("sale preview", () => {
 
   it("ignores lots bought after the sale date", () => {
     expect(estimateFifoSale(lots, { date: "2026-02-01", quantity: 15, price: 200, fxRateToKrw: 1 })).toBeNull();
+  });
+});
+
+describe("trade preview", () => {
+  it("shows shares, average price and cash after saving", () => {
+    const held = { quantity: 10, averageCost: 100 };
+    expect(holdingAfterTrade("buy", held, { quantity: 10, price: 200, amount: 2000, fee: 5 }, 3000)).toEqual({ quantity: 20, averageCost: 150, cash: 995 });
+    expect(holdingAfterTrade("sell", held, { quantity: 4, price: 200, amount: 800, fee: 5 }, 0)).toEqual({ quantity: 6, averageCost: 100, cash: 795 });
+    expect(holdingAfterTrade("buy", null, { quantity: 1, price: 50, amount: 50, fee: 0 }, null)).toEqual({ quantity: 1, averageCost: 50, cash: null });
+  });
+
+  it("gives the shares of an edited sale back, also when nothing is left", () => {
+    const lot = { valuationDate: "2026-01-01", createdAt: "2026-01-01", averageCost: 100, purchaseFxRateToKrw: 1 };
+    const lots = lotsBeforeSale([{ ...lot, id: "a", quantity: 2 }], [{ ...lot, assetId: "a", quantity: 3 }, { ...lot, assetId: "gone", quantity: 5 }]);
+    expect(lots.map((item) => item.quantity)).toEqual([5, 5]);
+    expect(estimateFifoSale(lots, { date: "2026-02-01", quantity: 10, price: 150, fee: 20, fxRateToKrw: 1 })?.gainKrw).toBe(480);
   });
 });
