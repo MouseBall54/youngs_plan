@@ -63,7 +63,6 @@ export function MetricGrid({
   activeMetric,
   activeDetail,
   detailPanelIdPrefix,
-  currencyView = null,
   onToggle,
   onClose
 }: {
@@ -73,7 +72,6 @@ export function MetricGrid({
   activeMetric: string | null;
   activeDetail: MetricDetail | null;
   detailPanelIdPrefix: string;
-  currencyView?: RealizedGainCurrencyView | null;
   onToggle: (metricKey: string) => void;
   onClose: () => void;
 }) {
@@ -101,7 +99,7 @@ export function MetricGrid({
             />
             {showDetail && activeDetail && panelId && (
               <div className="metricDetailInlineSlot">
-                <MetricDetailPanel id={panelId} detail={activeDetail} views={metric.detailViews} currencyView={currencyView} onSelectView={onToggle} onClose={onClose} />
+                <MetricDetailPanel id={panelId} detail={activeDetail} views={metric.detailViews} onSelectView={onToggle} onClose={onClose} />
               </div>
             )}
           </Fragment>
@@ -111,20 +109,21 @@ export function MetricGrid({
   );
 }
 
-function MetricDetailPanel({
+export function MetricDetailPanel({
   id,
   detail,
   views,
-  currencyView,
-  onSelectView,
+  currencyView = null,
+  onSelectView = () => undefined,
   onClose
 }: {
   id?: string;
   detail: MetricDetail;
   views?: Record<string, string>;
-  currencyView: RealizedGainCurrencyView | null;
-  onSelectView: (metricKey: string) => void;
-  onClose: () => void;
+  currencyView?: RealizedGainCurrencyView | null;
+  onSelectView?: (metricKey: string) => void;
+  /** Left out where something around the panel closes it, such as a dialog. */
+  onClose?: () => void;
 }) {
   const panelRef = useRef<HTMLElement | null>(null);
   const sumKrw = detail.rows.reduce((sum, row) => sum + row.amountKrw, 0);
@@ -133,6 +132,7 @@ function MetricDetailPanel({
   const [detailView, setDetailView] = useDetailView();
 
   useEffect(() => {
+    if (!onClose) return;
     const frame = window.requestAnimationFrame(() => {
       const panel = panelRef.current;
       if (!panel) return;
@@ -152,7 +152,7 @@ function MetricDetailPanel({
       {views && <Segmented label="상세 내역 종류" options={views} value={detail.key} onChange={onSelectView} />}
       <div className="metricDetailHeader">
         <div>
-          <span>{formatDisplayDate(detail.basisDate)} 기준</span>
+          {onClose && <span>{formatDisplayDate(detail.basisDate)} 기준</span>}
           <strong>{detail.title}</strong>
           {detail.note && <small>{detail.note}</small>}
         </div>
@@ -160,7 +160,7 @@ function MetricDetailPanel({
           <b className={detail.format === "signed" && !isNative ? gainClass(detail.totalKrw) : ""}>
             <MetricDetailAmount rows={detail.rows} totalKrw={detail.totalKrw} totalAmounts={detail.totalAmounts} format={detail.format} currencyView={currencyView} />
           </b>
-          <IconButton label="상세 내역 닫기" icon={<X size={16} />} variant="ghost" onClick={onClose} />
+          {onClose && <IconButton label="상세 내역 닫기" icon={<X size={16} />} variant="ghost" onClick={onClose} />}
         </div>
       </div>
 

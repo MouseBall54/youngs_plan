@@ -231,6 +231,7 @@ describe("valuation", () => {
       cashValues: [{ assetId: cash.id, date: "2026-06-01", value: 100 }, { assetId: cash.id, date: "2026-06-03", value: 0 }]
     });
     expect(points.map((point) => point.fxGainKrw)).toEqual([0, 1000, 3000, 3000]);
+    expect(points.map((point) => point.byType)).toEqual([{ cash: 100_000 }, { cash: 101_000 }, {}, {}]);
   });
 
   describe("dayChange", () => {

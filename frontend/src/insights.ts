@@ -1,4 +1,4 @@
-import type { AssetTransaction, AssetType, AssetValuation, DayChange, HistoryPoint, Summary, TransactionType } from "./types";
+import type { AssetTransaction, AssetType, AssetValuation, DayChange, HistoryPoint, TransactionType } from "./types";
 import type {
   CashFlowInsight,
   CashFlowMonthReport,
@@ -8,8 +8,9 @@ import type {
   PerformanceRow,
   TransactionFlowSummary
 } from "./InsightsView";
-import { isInternalCashMove, isZeroQuantityTrade, compactKrw, compactSignedKrw, formatDisplayDate, nativeTransactionAmount, shiftDate } from "./format";
-import { assetDetailItems, assetTickers, companyRows, roundNumber } from "./assetRows";
+import { isInternalCashMove, isZeroQuantityTrade, compactKrw, compactSignedKrw, nativeTransactionAmount, typeColors } from "./format";
+import { assetDetailItems, assetTickers, companyRows, normalizeAssetName, roundNumber } from "./assetRows";
+import { addMonths, simulationAssetAvailability, simulationMaturity } from "./simulation";
 
 export function performanceRows(assets: AssetValuation[], direction: "top" | "bottom", isMerged: boolean): PerformanceRow[] {
   const rows = assetDetailItems(
@@ -64,95 +65,85 @@ export function investmentReturnRate(assets: AssetValuation[]) {
   return costKrw > 0 ? roundNumber((gainKrw / costKrw) * 100, 1) : null;
 }
 
-const todoHorizonDays = 180;
-const bigLossRate = -20;
-const bigAssetShare = 30;
-const bigAccountShare = 45;
-
-export type OverviewTodo = { key: string; title: string; detail: string; isUrgent: boolean };
-
-/** Things to act on: failed prices, big losses, one asset dominating, then maturities and unlock dates within half a year. */
-export function overviewTodos(assets: AssetValuation[], targetDate: string): OverviewTodo[] {
-  const names = (items: string[]) => {
-    const unique = [...new Set(items)];
-    return unique.length > 1 ? `${unique[0]} 외 ${unique.length - 1}개` : unique[0];
-  };
-  const todos: OverviewTodo[] = [];
-
-  const failed = assets.filter((asset) => asset.lastPriceError);
-  if (failed.length > 0) {
-    todos.push({ key: "price", title: "시세를 갱신하지 못함", detail: names(failed.map((asset) => asset.name)), isUrgent: true });
-  }
-
-  const losses = assetDetailItems(assets.filter((asset) => investmentTypes.includes(asset.type)), 0, 0)
-    .filter((item) => item.gainRate !== null && item.gainRate <= bigLossRate)
-    .sort((a, b) => a.gainKrw - b.gainKrw);
-  if (losses.length > 0) {
-    todos.push({ key: "loss", title: "손실이 큰 종목", detail: names(losses.map((item) => item.name)), isUrgent: true });
-  }
-
-  const totalValueKrw = assets.reduce((sum, asset) => sum + asset.valueKrw, 0);
-  const byAccount = new Map<string, number>();
-  assets.forEach((asset) => byAccount.set(asset.accountName, (byAccount.get(asset.accountName) ?? 0) + asset.valueKrw));
-  const bigAsset = assetDetailItems(assets.filter((asset) => investmentTypes.includes(asset.type)), 0, totalValueKrw)[0];
-  const bigAccount = [...byAccount].sort(([, a], [, b]) => b - a)[0];
-  const crowded = [
-    (bigAsset?.totalShare ?? 0) >= bigAssetShare ? bigAsset.name : "",
-    bigAccount && bigAccount[1] >= totalValueKrw * (bigAccountShare / 100) ? `${bigAccount[0]} 계좌` : ""
-  ].filter(Boolean);
-  if (crowded.length > 0) {
-    todos.push({ key: "share", title: "한곳에 많이 몰림", detail: crowded.join(", "), isUrgent: true });
-  }
-
-  const horizon = shiftDate(targetDate, todoHorizonDays);
-  const events = new Map<string, { date: string; title: string; names: string[] }>();
-  for (const asset of assets) {
-    const matures = asset.maturityDate !== null && !asset.maturedAt;
-    const date = matures ? asset.maturityDate! : asset.effectiveLiquidFrom;
-    if (date <= targetDate || date > horizon) continue;
-    const title = matures ? "만기" : "매도 제한 해제";
-    const event = events.get(`${date}:${title}`) ?? { date, title, names: [] };
-    event.names.push(asset.name);
-    events.set(`${date}:${title}`, event);
-  }
-  for (const [key, event] of [...events].sort(([, a], [, b]) => a.date.localeCompare(b.date))) {
-    const days = Math.round((Date.parse(event.date) - Date.parse(targetDate)) / 86_400_000);
-    todos.push({ key, title: `${event.title} D-${days}`, detail: `${names(event.names)} · ${formatDisplayDate(event.date)}`, isUrgent: false });
-  }
-
-  return todos.slice(0, 5);
-}
-
-function historyPointOnOrBefore(points: HistoryPoint[], targetDate: string) {
-  return [...points]
-    .filter((point) => point.date <= targetDate)
-    .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
-}
-
-export const changePeriodDays = { "1w": 7, "1m": 30, "3m": 90, "1y": 365, all: null };
-
-export type ChangePeriod = keyof typeof changePeriodDays;
-
-/** Why total assets moved since a date: money in or out, prices, exchange rate. The three add up to the total. */
-export function assetChange(summary: Summary, points: HistoryPoint[], period: ChangePeriod) {
-  const days = changePeriodDays[period];
-  const base = days === null ? points[0] : historyPointOnOrBefore(points, shiftDate(summary.date, -days));
-  if (!base || base.date > summary.date) return null;
-
-  const totalKrw = summary.totalValueKrw - base.totalValueKrw;
-  const profitKrw = summary.totalIncomeKrw - base.totalIncomeKrw;
-  const fxNow = historyPointOnOrBefore(points, summary.date)?.fxGainKrw;
-  const fxKrw = fxNow === undefined || base.fxGainKrw === undefined ? null : fxNow - base.fxGainKrw;
+/** Why assets moved between two days: money in or out, prices, exchange rate. The three add up to the total. */
+export function historyChange(base: HistoryPoint, now: HistoryPoint) {
+  const totalKrw = now.totalValueKrw - base.totalValueKrw;
+  const profitKrw = now.totalIncomeKrw - base.totalIncomeKrw;
+  const fxKrw = now.fxGainKrw - base.fxGainKrw;
   return {
-    date: base.date,
-    baseValueKrw: base.totalValueKrw,
+    base,
+    now,
     totalKrw,
     profitKrw,
-    profitRate: periodReturnRate(profitKrw, base.totalValueKrw, summary.totalValueKrw),
+    profitRate: periodReturnRate(profitKrw, base.totalValueKrw, now.totalValueKrw),
     flowKrw: totalKrw - profitKrw,
     fxKrw,
-    priceKrw: fxKrw === null ? null : profitKrw - fxKrw
+    priceKrw: profitKrw - fxKrw
   };
+}
+
+export type HistoryChange = ReturnType<typeof historyChange>;
+
+/** Asset types held on any of these days, in the order they are always listed. */
+export function heldTypes(points: HistoryPoint[]) {
+  return (Object.keys(typeColors) as AssetType[]).filter((type) => points.some((point) => point.byType[type]));
+}
+
+/** The change of each calendar month, oldest first, counted from the last day of the month before. */
+export function monthlyChanges(points: HistoryPoint[]): HistoryChange[] {
+  const lastDays = points.filter((point, index) => point.date.slice(0, 7) !== points[index + 1]?.date.slice(0, 7));
+  return lastDays.map((now, index) => historyChange(lastDays[index - 1] ?? points[0], now));
+}
+
+/** What each asset earned between two days: the move of its unrealized gain, plus what its sales and dividends in between brought in. */
+export function changeByAsset(base: AssetValuation[], now: AssetValuation[], transactions: AssetTransaction[]) {
+  const rows = new Map<string, { key: string; name: string; tickers: string[]; gainKrw: number }>();
+  const add = (ticker: string | null, name: string, gainKrw: number) => {
+    const symbol = ticker?.trim().toUpperCase();
+    const key = symbol || normalizeAssetName(name);
+    const row = rows.get(key) ?? { key, name, tickers: symbol ? [symbol] : [], gainKrw: 0 };
+    row.gainKrw += gainKrw;
+    rows.set(key, row);
+  };
+  now.forEach((asset) => add(asset.ticker, asset.name, asset.gainKrw));
+  base.forEach((asset) => add(asset.ticker, asset.name, -asset.gainKrw));
+  for (const item of transactions) {
+    // Paying with dollars realizes the gain of those dollars, not of what they bought.
+    const isCashGain = item.transactionType === "buy" || item.transactionType === "deposit";
+    if (isCashGain) add(null, "외화 현금 환차익", item.realizedGainKrw);
+    else add(item.ticker, item.assetName ?? "이름 없는 자산", item.realizedGainKrw + item.dividendIncomeKrw);
+  }
+  return [...rows.values()].filter((row) => row.gainKrw !== 0).sort((a, b) => Math.abs(b.gainKrw) - Math.abs(a.gainKrw));
+}
+
+/** What can be turned into cash by each date, at the values of the viewed date. */
+export function liquiditySteps(assets: AssetValuation[], targetDate: string) {
+  return [0, 3, 6, 12].map((months) => {
+    const date = addMonths(targetDate, months);
+    const isFree = (asset: AssetValuation) => asset.isLiquidByDate || (simulationAssetAvailability(asset).availableFrom ?? "9999") <= date;
+    return { months, date, valueKrw: assets.filter(isFree).reduce((sum, asset) => sum + asset.valueKrw, 0) };
+  });
+}
+
+export type LiquidityEvent = { key: string; date: string; title: "만기" | "제한 해제"; names: string[]; valueKrw: number };
+
+/** Maturities and the ends of sale restrictions after a date, soonest first. */
+export function liquidityEvents(assets: AssetValuation[], targetDate: string): LiquidityEvent[] {
+  const events = new Map<string, LiquidityEvent>();
+  const add = (date: string, title: LiquidityEvent["title"], asset: AssetValuation, valueKrw: number) => {
+    const key = `${date}:${title}`;
+    const event = events.get(key) ?? { key, date, title, names: [], valueKrw: 0 };
+    if (!event.names.includes(asset.name)) event.names.push(asset.name);
+    event.valueKrw += valueKrw;
+    events.set(key, event);
+  };
+  for (const asset of assets) {
+    const maturityDate = asset.maturedAt === null && asset.maturityDate !== null && asset.maturityDate > targetDate ? asset.maturityDate : null;
+    const freeFrom = asset.isLiquidByDate ? null : simulationAssetAvailability(asset).availableFrom;
+    if (maturityDate) add(maturityDate, "만기", asset, simulationMaturity(asset)?.valueKrw ?? asset.valueKrw);
+    if (freeFrom && freeFrom > targetDate && freeFrom !== maturityDate) add(freeFrom, "제한 해제", asset, asset.valueKrw);
+  }
+  return [...events.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** Simple Dietz return: profit over the assets held, counting money moved in or out for half of the period. */

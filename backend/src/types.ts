@@ -161,6 +161,7 @@ export type HistoryPoint = {
   totalIncomeKrw: number;
   /** Running total of exchange-rate gains since the first point. Only differences between points mean something. */
   fxGainKrw: number;
+  byType: Record<string, number>;
 };
 
 export type Summary = {

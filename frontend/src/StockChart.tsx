@@ -35,7 +35,7 @@ export function StockProvider({ assets, transactions, children }: StockData & { 
       <Dialog isOpen={isOpen} onOpenChange={setIsOpen} width={720} maxHeight="92dvh" padding={4} purpose="info">
         <DialogHeader title={pick?.name ?? "종목"} subtitle="일별 종가와 매매 지점" onOpenChange={setIsOpen} />
         {isOpen && pick && (
-          <div className="stockDialogBody">
+          <div className="dialogBody">
             <StockChart key={pick.tickers.join()} {...pick} />
           </div>
         )}

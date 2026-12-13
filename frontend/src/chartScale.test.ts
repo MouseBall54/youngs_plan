@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { timelineChartYAxisTicks } from "./chartScale";
+import { signedChartTicks, timelineChartYAxisTicks } from "./chartScale";
 
 describe("timeline chart y-axis ticks", () => {
   it("frames the data with round numbers instead of starting at zero", () => {
@@ -21,5 +21,12 @@ describe("timeline chart y-axis ticks", () => {
       expect(ticks.length).toBeGreaterThan(1);
       expect(ticks.every(Number.isFinite)).toBe(true);
     }
+  });
+});
+
+describe("signed chart ticks", () => {
+  it("covers bars on both sides of zero, and stays safe without any", () => {
+    expect(signedChartTicks([-120, 300]).map((tick) => tick + 0)).toEqual([-200, 0, 200, 400]);
+    expect(signedChartTicks([]).length).toBeGreaterThan(1);
   });
 });

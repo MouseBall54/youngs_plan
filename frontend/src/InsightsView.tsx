@@ -1,11 +1,9 @@
 import { useState } from "react";
-import { Activity, AlertTriangle, Banknote, TrendingUp } from "lucide-react";
-import type { AssetTransaction, HistoryPoint, Summary } from "./types";
+import { AlertTriangle, Banknote, TrendingUp } from "lucide-react";
+import type { AssetTransaction, Summary } from "./types";
 import {
   compactKrw,
   compactSignedKrw,
-  formatAxisKrw,
-  formatDisplayDate,
   formatKrw,
   formatQuantity,
   formatSignedPercent,
@@ -19,27 +17,20 @@ import {
   buildTransactionFlow,
   cashFlowMonthReportTitle,
   cashFlowSegments,
-  performanceRows,
-  assetChange,
-  type ChangePeriod
+  performanceRows
 } from "./insights";
 
 export function ComparisonDashboardView({
   summary,
-  history,
   transactions,
-  title,
   mergeView,
   onMergeViewChange
 }: {
   summary: Summary | null;
-  history: HistoryPoint[];
   transactions: AssetTransaction[];
-  title: string;
   mergeView: MergeView;
   onMergeViewChange: (view: MergeView) => void;
 }) {
-  const [period, setPeriod] = useState<ChangePeriod>("1m");
   if (!summary) {
     return (
       <section className="insightDashboard">
@@ -52,55 +43,9 @@ export function ComparisonDashboardView({
 
   const topPerformers = performanceRows(summary.assets, "top", mergeView === "merged");
   const bottomPerformers = performanceRows(summary.assets, "bottom", mergeView === "merged");
-  const change = assetChange(summary, history, period);
-  const causes = change && [
-    { label: "입출금", detail: "넣은 돈 - 뺀 돈", amountKrw: change.flowKrw },
-    { label: "가격·배당", detail: "주가와 채권 값, 배당", amountKrw: change.priceKrw },
-    { label: "환율", detail: "달러 자산의 원화 값", amountKrw: change.fxKrw }
-  ];
 
   return (
     <section className="insightDashboard">
-      <section className="insightPanel">
-        <PanelTitle icon={<Activity />} title={`왜 달라졌나 · ${title}`} detail="입출금, 가격, 환율로 나눈 변화입니다. 달러 자산은 원화로 환산합니다." />
-        <Segmented label="비교 기간" options={changePeriodLabels} value={period} onChange={(value) => setPeriod(value as ChangePeriod)} />
-        {!change || !causes ? (
-          <span className="emptyText">비교할 기록이 없습니다.</span>
-        ) : (
-          <>
-            <div className="changeTotal">
-              <span>
-                {formatDisplayDate(change.date)} {formatAxisKrw(change.baseValueKrw)} → {formatAxisKrw(summary.totalValueKrw)}
-              </span>
-              <strong className={gainClass(change.totalKrw)}>{compactSignedKrw(change.totalKrw)}</strong>
-            </div>
-            {causes.map((cause) => (
-              <div className="performanceRow" key={cause.label}>
-                <span>
-                  <strong>{cause.label}</strong>
-                  <small>{cause.detail}</small>
-                </span>
-                <span>
-                  <b className={cause.label === "입출금" ? "" : gainClass(cause.amountKrw ?? 0)}>
-                    {cause.amountKrw === null ? "-" : compactSignedKrw(cause.amountKrw)}
-                  </b>
-                </span>
-              </div>
-            ))}
-            <div className="performanceRow">
-              <span>
-                <strong>투자 손익</strong>
-                <small>가격·배당과 환율의 합. %는 기간 평균 금액 대비입니다.</small>
-              </span>
-              <span>
-                <b className={gainClass(change.profitKrw)}>{compactSignedKrw(change.profitKrw)}</b>
-                <em className={gainClass(change.profitKrw)}>{formatSignedPercent(change.profitRate)}</em>
-              </span>
-            </div>
-          </>
-        )}
-      </section>
-
       <Segmented label="여러 계좌에 있는 종목" options={mergeViewLabels} value={mergeView} onChange={(value) => onMergeViewChange(value as MergeView)} />
       <section className="insightGrid">
         <article className="insightPanel">
@@ -118,8 +63,6 @@ export function ComparisonDashboardView({
     </section>
   );
 }
-
-const changePeriodLabels: Record<ChangePeriod, string> = { "1w": "1주", "1m": "1개월", "3m": "3개월", "1y": "1년", all: "전체" };
 
 export type PerformanceRow = {
   key: string;

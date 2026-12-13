@@ -113,6 +113,7 @@ function isDashboardData(value: unknown): value is DashboardData {
   const data = value as Partial<DashboardData>;
   // Saved before trades had fees: the rest of their shape is old too.
   if (Array.isArray(data.transactions) && data.transactions.some((item) => item.fee === undefined)) return false;
+  if (Array.isArray(data.history) && data.history.some((point) => point.byType === undefined)) return false;
 
   return (
     typeof data.date === "string" &&

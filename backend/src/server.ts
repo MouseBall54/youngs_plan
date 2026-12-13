@@ -246,8 +246,8 @@ app.get("/api/dashboard/snapshot", async (req, res, next) => {
     const targetDate = String(req.query.date ?? today());
     const snapshot = await getDashboardSnapshot(targetDate);
     // Past dates are valued differently from today, so a screen saved on another day is rebuilt.
-    // So is one saved before fxGainKrw or fee existed.
-    if (!snapshot || koreanDateString(new Date(snapshot.syncedAt)) !== today() || snapshot.payload.history.some((point) => point.fxGainKrw === undefined) || snapshot.payload.transactions.some((item) => item.fee === undefined)) {
+    // So is one saved before byType or fee existed.
+    if (!snapshot || koreanDateString(new Date(snapshot.syncedAt)) !== today() || snapshot.payload.history.some((point) => point.byType === undefined) || snapshot.payload.transactions.some((item) => item.fee === undefined)) {
       res.status(204).send();
       return;
     }
