@@ -277,3 +277,31 @@ export type HoldingHistory = {
 };
 
 export type HoldingHistories = { dates: string[]; holdings: HoldingHistory[] };
+
+type OverseasTaxStock = {
+  key: string;
+  accountName: string;
+  name: string;
+  ticker: string;
+  /** The broker averages the cost instead of selling the oldest shares first. */
+  isAverageCost: boolean;
+};
+
+export type OverseasTaxSale = OverseasTaxStock & { id: string; tradeDate: string; settledOn: string; quantity: number; gainKrw: number };
+
+/** Shares still held, with what they cost for tax. Lots are in the order they would be sold. */
+export type OverseasTaxPosition = OverseasTaxStock & { priceKrw: number; lots: Array<{ quantity: number; costKrw: number }> };
+
+export type OverseasTaxPerson = { name: string; sales: OverseasTaxSale[]; positions: OverseasTaxPosition[] };
+
+export type OverseasTax = {
+  year: number;
+  /** Last US trading day that settles within the year. */
+  tradeDeadline: string;
+  canStillSell: boolean;
+  rate: number;
+  rateDate: string;
+  /** False when the published base rates could not be read and market rates stand in. */
+  isOfficialRate: boolean;
+  people: OverseasTaxPerson[];
+};

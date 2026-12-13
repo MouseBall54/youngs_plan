@@ -8,6 +8,7 @@ import type {
   HistoryPoint,
   HistoryResponse,
   HoldingHistories,
+  OverseasTax,
   PriceRefreshResponse,
   SimulationIncome,
   SimulationIncomeInput,
@@ -35,6 +36,10 @@ export async function fetchScope(date: string, types: AssetType[]): Promise<{ su
 
 export async function fetchHoldingHistories(date: string): Promise<HoldingHistories> {
   return request(`/api/holdings/history?date=${encodeURIComponent(date)}`);
+}
+
+export async function fetchOverseasTax(year: string): Promise<OverseasTax> {
+  return request(`/api/tax/overseas?year=${year}`);
 }
 
 export async function fetchStockPrices(ticker: string): Promise<StockPrice[]> {

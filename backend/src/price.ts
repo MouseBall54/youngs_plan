@@ -118,6 +118,21 @@ async function searchYahooTickers(query: string): Promise<TickerSearchResult[]> 
     .filter((quote): quote is TickerSearchResult => quote.currency !== null);
 }
 
+/** Base rates (매매기준율) published on Korean business days, which the tax office goes by. */
+export async function fetchUsdBaseRates(startDate: string, endDate: string): Promise<FxQuote[]> {
+  const response = await fetch(`http://www.smbs.biz/ExRate/StdExRate_xml.jsp?arr_value=USD_${startDate}_${endDate}`, {
+    signal: AbortSignal.timeout(5000)
+  });
+  if (!response.ok) throw new Error(`매매기준율 조회 실패 (${response.status})`);
+  return parseUsdBaseRates(await response.text());
+}
+
+export function parseUsdBaseRates(xml: string): FxQuote[] {
+  return [...xml.matchAll(/label='(\d\d)\.(\d\d)\.(\d\d)' value='([\d.]+)'/g)]
+    .map(([, year, month, day, rate]) => ({ date: `20${year}-${month}-${day}`, rate: Number(rate) }))
+    .filter((item) => item.rate > 0);
+}
+
 export async function fetchUsdKrwRate(date?: string): Promise<FxQuote> {
   const url = date ? yahooFxHistoryUrl(date) : "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?range=5d&interval=1d";
   const response = await fetch(url, {

@@ -78,6 +78,7 @@ Do not use the existing `MacroX` database as the default for this app. Any old `
 Use the bottom tabs:
 
 - `요약` - total and its trend by day or month, for everything or one asset type picked in the list below it, causes of change, allocation, cash availability, and gains; each opens its details.
+- `인사이트` - capital gains tax on US stocks by person (the first word of the account name) and what selling at a loss would save, best and worst holdings, and monthly trades.
 - `자산` - create, edit, or delete assets; a chart of value against cost with buys, sales and dividends, for all stocks or one.
 - `계좌` - create, edit, or delete accounts. Deleting an account also deletes connected assets.
 
