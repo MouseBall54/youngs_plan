@@ -1,4 +1,4 @@
-import type { AssetMarket, AssetTransaction, AssetType, AssetValuation, PriceSource, TransactionType } from "./types";
+import type { AssetMarket, AssetTransaction, AssetType, PriceSource, TransactionType } from "./types";
 import type { TransactionMode } from "./model";
 import { roundNumber } from "./assetRows";
 
@@ -62,8 +62,6 @@ export const mergeViewLabels: Record<MergeView, string> = { merged: "종목 합�
 
 export const defaultHistoryRange = "1y";
 
-export const historyCacheKey = (date: string, range: string) => `${date}:${range}`;
-
 export const dashboardStorageKey = "youngs-plan-dashboard";
 
 export const dashboardStorageVersion = 2;
@@ -90,6 +88,16 @@ export const priceSourceLabels: Record<PriceSource, string> = {
 
 export const allocationColors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-6)"];
 
+/** One colour per asset type wherever types are told apart, in the order the chart stacks them. */
+export const typeColors: Record<AssetType, string> = {
+  stock: "var(--chart-1)",
+  dividend: "var(--chart-5)",
+  bond: "var(--chart-4)",
+  savings: "var(--chart-2)",
+  real_estate: "var(--chart-3)",
+  cash: "var(--chart-neutral)"
+};
+
 export const editableTransactionLabels: Record<TransactionMode, string> = {
   buy: "매수",
   sell: "매도",
@@ -99,12 +107,6 @@ export const editableTransactionLabels: Record<TransactionMode, string> = {
 export const tradeTabLabels = { ...editableTransactionLabels, cash: "입출금" };
 
 export const today = localDateString();
-
-export function summaryAssetNames(assets: AssetValuation[]) {
-  const names = assets.slice(0, 2).map((asset) => asset.name);
-  const restCount = Math.max(0, assets.length - names.length);
-  return `${names.join(", ")}${restCount ? ` 외 ${restCount}개` : ""}`;
-}
 
 export function historyRangeDays(range: string) {
   switch (range) {

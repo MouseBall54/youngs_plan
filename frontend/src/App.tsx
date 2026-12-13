@@ -39,7 +39,7 @@ import {
   updateTransaction
 } from "./api";
 import { type FieldErrors, hasSaleRestrictionFormChanged, normalizeNumberFields, type OriginalFx, originalFxRate } from "./assetFormState";
-import { addAmounts, assetAmounts, breakdownAmounts, buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown, currencyText, realizedAmounts } from "./currencySummary";
+import { buildRealizedCurrencyBreakdown, realizedAmounts } from "./currencySummary";
 import { CurrencyAmount } from "./CurrencyAmount";
 import type {
   Account,
@@ -55,19 +55,11 @@ import type {
   TickerSearchResult
 } from "./types";
 import {
-  assetLabels,
   assetScopes,
-  compactKrw,
-  compactSignedKrw,
   defaultHistoryRange,
   formatDisplayDate,
-  formatKrw,
-  formatPercent,
   formatSignedKrw,
-  formatSignedPercent,
-  formatSignedUsd,
   gainClass,
-  historyCacheKey,
   isZeroQuantityTrade,
   type MergeView,
   mergeViewLabels,
@@ -76,7 +68,6 @@ import {
   scopeTitle,
   localDateString,
   priceAgeText,
-  rangeLabels,
   today,
   tradeTabLabels,
   transactionLabel,
@@ -95,8 +86,6 @@ import {
   emptyMonthlyIncomeForm,
   emptyOneTimeIncomeForm,
   latestUsdFxRateFromAssets,
-  type MetricDetail,
-  type MetricTile,
   parseAccountCashAmount,
   type RealizedGainCurrencyView,
   type SimulationIncomeForm,
@@ -107,21 +96,13 @@ import {
 import { DateField, labelOptions, Notice, Segmented, TabButton } from "./ui";
 import { ComparisonDashboardView } from "./InsightsView";
 import { SimulationView } from "./SimulationView";
-import { LiquidityReleaseTable } from "./LiquidityReleaseTable";
 import { AssetFormView } from "./AssetFormView";
 import { CashFlowForm } from "./CashFlowForm";
 import { ScopeControl } from "./ScopeControl";
-import { StockButton, StockProvider } from "./StockChart";
+import { StockProvider } from "./StockChart";
 import { isSale, soldRows } from "./stockTrades";
 import { AssetList, SoldList, TransactionList } from "./AssetLists";
-import { historyPointsForRange, TimelineChart } from "./TimelineChart";
-import { AccountBreakdownList, AllocationAnalysis, CurrencyComposition } from "./Allocation";
-import {
-  buildSummaryMetricDetails,
-  overviewTotalIncomeDetail
-} from "./metricDetails";
-import { assetChange, investmentReturnRate, investmentTypes, mergedMovers, overviewTodos } from "./insights";
-import { MetricGrid } from "./MetricGrid";
+import { OverviewView, type TrendMode } from "./OverviewView";
 import {
   buildSimulation,
   formFromSimulationIncome,
@@ -152,16 +133,13 @@ export function App() {
   const [summary, setSummary] = useState<Summary | null>(() => initialDashboard?.summary ?? null);
   const [positions, setPositions] = useState<AssetPosition[]>(() => initialDashboard?.currentPositions ?? []);
   const [currentAssets, setCurrentAssets] = useState<AssetValuation[]>(() => initialDashboard?.currentAssets ?? []);
-  const [history, setHistory] = useState<HistoryPoint[]>(() =>
-    initialDashboard ? historyPointsForRange(initialDashboard.history, initialDashboard.date, defaultHistoryRange) : []
-  );
-  const [comparisonHistory, setComparisonHistory] = useState<HistoryPoint[]>(() => initialDashboard?.history ?? []);
+  const [history, setHistory] = useState<HistoryPoint[]>(() => initialDashboard?.history ?? []);
   const [transactions, setTransactions] = useState<AssetTransaction[]>(() => initialDashboard?.transactions ?? []);
   const [targetDate, setTargetDate] = useState(today);
   const [range, setRange] = useState(defaultHistoryRange);
-  const [trendView, setTrendView] = useState("total");
+  const [trendMode, setTrendMode] = useState<TrendMode>("type");
   const [scopeTypes, setScopeTypes] = useState<AssetType[]>(readScopeStorage);
-  const [scopeViews, setScopeViews] = useState<ScopeView[]>([]);
+  const [loadedScope, setLoadedScope] = useState<ScopeView | null>(null);
   const [isHistoryUpdating, setIsHistoryUpdating] = useState(() => !initialDashboard);
   const [status, setStatus] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -194,7 +172,6 @@ export function App() {
   const [editingAssetLotIds, setEditingAssetLotIds] = useState<string[]>([]);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
   const [tradePanelFocusRequest, setTradePanelFocusRequest] = useState(0);
-  const [activeOverviewMetric, setActiveOverviewMetric] = useState<string | null>(null);
   const [tickerResults, setTickerResults] = useState<TickerSearchResult[] | null>(null);
   const [accountForm, setAccountForm] = useState<AccountForm>(emptyAccountForm());
   const [assetForm, setAssetForm] = useState<AssetForm>(emptyAssetForm);
@@ -204,20 +181,7 @@ export function App() {
   const originalFxRef = useRef<OriginalFx | null>(null);
   const originalFx = editingAssetId || editingTransactionId ? originalFxRef.current : null;
   const tradePanelRef = useRef<HTMLElement | null>(null);
-  const historyCacheRef = useRef(
-    new Map<string, HistoryPoint[]>(
-      initialDashboard
-        ? [
-            [historyCacheKey(initialDashboard.date, "all"), initialDashboard.history],
-            [historyCacheKey(initialDashboard.date, defaultHistoryRange), historyPointsForRange(initialDashboard.history, initialDashboard.date, defaultHistoryRange)]
-          ]
-        : []
-    )
-  );
-  const activeHistoryKeyRef = useRef(historyCacheKey(today, defaultHistoryRange));
-  const fullHistoryRef = useRef<HistoryPoint[]>(initialDashboard?.history ?? []);
-  const fullHistoryDateRef = useRef(initialDashboard?.date ?? today);
-  const isFullHistoryLoadedRef = useRef(Boolean(initialDashboard));
+  const requestedDateRef = useRef(today);
   const historyRequestIdRef = useRef(0);
   const lastPriceAt = useMemo(
     () => currentAssets.reduce<string | null>((latest, asset) => (asset.ticker && (asset.lastPriceAt ?? "") > (latest ?? "") ? asset.lastPriceAt : latest), null),
@@ -299,15 +263,9 @@ export function App() {
     writeScopeStorage(types);
   }
 
-  function toggleOverviewMetric(metricKey: string) {
-    setActiveOverviewMetric((current) => (current === metricKey ? null : metricKey));
-  }
-
   async function load(preferredAccountId?: string, options: DashboardLoadOptions = {}) {
     const { refreshLatest = false, allowCachedData = true } = options;
     const requestedDate = targetDate;
-    const requestedRange = range;
-    const requestedHistoryKey = historyCacheKey(requestedDate, requestedRange);
     const requestId = ++historyRequestIdRef.current;
     const displayedDateBeforeLoad = summary?.date ?? null;
     const isShowingDifferentDateBeforeLoad = displayedDateBeforeLoad !== null && displayedDateBeforeLoad !== requestedDate;
@@ -318,12 +276,7 @@ export function App() {
     try {
       setStatus("");
       setIsHistoryUpdating(true);
-      if (!retainedDataAvailable || fullHistoryDateRef.current !== requestedDate) {
-        historyCacheRef.current.clear();
-        fullHistoryRef.current = [];
-        isFullHistoryLoadedRef.current = false;
-      }
-      activeHistoryKeyRef.current = requestedHistoryKey;
+      requestedDateRef.current = requestedDate;
 
       if (allowCachedData) {
         const cached = readDashboardStorage(requestedDate);
@@ -348,7 +301,7 @@ export function App() {
         }
       }
 
-      if (historyRequestIdRef.current !== requestId || !activeHistoryKeyRef.current.startsWith(`${requestedDate}:`)) {
+      if (historyRequestIdRef.current !== requestId || requestedDateRef.current !== requestedDate) {
         return;
       }
 
@@ -376,29 +329,22 @@ export function App() {
             : message
       );
     } finally {
-      if (historyRequestIdRef.current === requestId && activeHistoryKeyRef.current.startsWith(`${requestedDate}:`)) {
+      if (historyRequestIdRef.current === requestId && requestedDateRef.current === requestedDate) {
         setIsHistoryUpdating(false);
       }
     }
   }
 
   function applyDashboardData(data: DashboardData, preferredAccountId: string | undefined, requestedDate: string, requestId: number) {
-    if (historyRequestIdRef.current !== requestId || !activeHistoryKeyRef.current.startsWith(`${requestedDate}:`)) {
+    if (historyRequestIdRef.current !== requestId || requestedDateRef.current !== requestedDate) {
       return false;
     }
 
-    historyCacheRef.current.clear();
-    fullHistoryRef.current = data.history;
-    fullHistoryDateRef.current = data.date;
-    isFullHistoryLoadedRef.current = true;
-    historyCacheRef.current.set(historyCacheKey(data.date, "all"), data.history);
     setAccounts(data.accounts);
     setSummary(data.summary);
     setPositions(data.currentPositions);
     setCurrentAssets(data.currentAssets);
-    const activeRange = activeHistoryKeyRef.current.slice(data.date.length + 1);
-    setHistory(historyForRange(data.date, activeRange, data.history));
-    setComparisonHistory(data.history);
+    setHistory(data.history);
     setTransactions(data.transactions);
     setAssetForm((current) => ({
       ...current,
@@ -445,36 +391,9 @@ export function App() {
     if (lastPriceAt && Date.now() - Date.parse(lastPriceAt) > 30 * 60_000) void refreshAll();
   });
 
-  function historyForRange(date: string, nextRange: string, sourceHistory: HistoryPoint[]) {
-    const key = historyCacheKey(date, nextRange);
-    const cachedHistory = historyCacheRef.current.get(key);
-    if (cachedHistory) return cachedHistory;
-
-    const nextHistory = historyPointsForRange(sourceHistory, date, nextRange);
-    historyCacheRef.current.set(key, nextHistory);
-    return nextHistory;
-  }
-
-  function showHistoryRange(nextRange: string) {
-    activeHistoryKeyRef.current = historyCacheKey(targetDate, nextRange);
-    if (fullHistoryDateRef.current !== targetDate || !isFullHistoryLoadedRef.current) {
-      setIsHistoryUpdating(true);
-      return;
-    }
-
-    setHistory(historyForRange(targetDate, nextRange, fullHistoryRef.current));
-    setIsHistoryUpdating(false);
-  }
-
-  function changeRange(nextRange: string) {
-    if (nextRange === range) return;
-    setRange(nextRange);
-    showHistoryRange(nextRange);
-  }
-
   function changeTargetDate(nextDate: string) {
     if (!nextDate) return;
-    activeHistoryKeyRef.current = historyCacheKey(nextDate, range);
+    requestedDateRef.current = nextDate;
     setIsHistoryUpdating(true);
     setTargetDate(nextDate);
   }
@@ -609,14 +528,14 @@ export function App() {
     [summary]
   );
 
-  // One view for the types picked, or both halves of everything for the overview.
   useEffect(() => {
-    if (!summary) return;
+    if (!summary || scopeTypes.length === 0) {
+      setLoadedScope(null);
+      return;
+    }
     let cancelled = false;
-    const parts = [assetScopes.financial.types, assetScopes.fixed.types].filter((types) => types.some((type) => heldTypes.includes(type)));
-    const wanted = scopeTypes.length > 0 ? [scopeTypes] : parts.length > 1 ? parts : [];
-    Promise.all(wanted.map(async (types) => ({ types, ...(await fetchScope(summary.date, types)) })))
-      .then((views) => !cancelled && setScopeViews(views))
+    fetchScope(summary.date, scopeTypes)
+      .then((view) => !cancelled && setLoadedScope({ types: scopeTypes, ...view }))
       .catch((error) => !cancelled && setStatus(error instanceof Error ? error.message : "분류별 자산을 불러오지 못했습니다."));
     return () => {
       cancelled = true;
@@ -624,82 +543,17 @@ export function App() {
   }, [summary, scopeTypes]);
 
   // What the overview and insights show. Until a new pick has loaded, the figures before it stay, under their own title.
-  const scopeView = scopeTypes.length > 0 && scopeViews.length === 1 ? scopeViews[0] : null;
+  const scopeView = scopeTypes.length > 0 ? loadedScope : null;
   const shownSummary = scopeView?.summary ?? summary;
   const shownTitle = scopeTitle(scopeView?.types ?? [], heldTypes);
-  const shownHistory = useMemo(
-    () => (scopeView ? historyPointsForRange(scopeView.history, scopeView.summary.date, range) : history),
-    [scopeView, history, range]
-  );
   const shownTransactions = useMemo(
     () => (scopeView ? transactions.filter((item) => item.assetType !== null && scopeView.types.includes(item.assetType)) : transactions),
     [scopeView, transactions]
   );
-  const liquidityRatio = shownSummary?.liquidRatio ?? 0;
-
   const simulationResult = useMemo(
     () => buildSimulation(currentAssets, simulationIncomes, accounts, today, simulationEndDate),
     [currentAssets, simulationIncomes, accounts, simulationEndDate]
   );
-  const overviewCurrencyBreakdown = useMemo(
-    () => (shownSummary ? buildOverviewCurrencyBreakdown(shownSummary.assets, shownSummary.totalValueKrw, shownSummary.totalCostKrw) : null),
-    [shownSummary]
-  );
-  const overviewMetricDetails = useMemo(
-    () => (shownSummary ? buildSummaryMetricDetails(shownSummary, shownTransactions, targetDate) : new Map<string, MetricDetail>()),
-    [shownSummary, shownTransactions, targetDate]
-  );
-  const activeOverviewDetail = activeOverviewMetric ? overviewMetricDetails.get(activeOverviewMetric) ?? null : null;
-  const totalIncomeDetail = overviewMetricDetails.get("total-income");
-  const shownAssets = shownSummary?.assets ?? [];
-  const isNativeView = !showKrwForUsd && shownSummary !== null;
-  const overviewMetrics: MetricTile[] = [
-    {
-      key: "liquid",
-      detailKey: "liquid",
-      detailViews: { liquid: "현금화 가능", locked: "제한 자산" },
-      title: "현금화 가능",
-      value: isNativeView ? <CurrencyAmount amounts={assetAmounts(shownAssets.filter((asset) => asset.isLiquidByDate), "value")} /> : compactKrw(shownSummary?.liquidValueKrw ?? 0),
-      detail: `전체의 ${formatPercent(liquidityRatio)} · 제한 ${
-        isNativeView ? currencyText(assetAmounts(shownAssets.filter((asset) => !asset.isLiquidByDate), "value")) : compactKrw(shownSummary?.lockedValueKrw ?? 0)
-      }`,
-      icon: <CircleDollarSign />,
-      disabled: !shownSummary
-    },
-    {
-      key: "total-income",
-      detailKey: "total-income",
-      detailViews: { "total-income": "구성", unrealized: "평가", realized: "실현", dividend: "배당" },
-      title: "누적 손익",
-      value: isNativeView ? (
-        <CurrencyAmount amounts={addAmounts((totalIncomeDetail?.rows ?? []).map((row) => row.native?.amounts ?? {}))} signed />
-      ) : (
-        compactSignedKrw(shownSummary?.totalIncomeKrw ?? 0)
-      ),
-      detail: isNativeView
-        ? `환율 손익 ${compactSignedKrw(totalIncomeDetail?.exchangeGainKrw ?? 0)} 별도 · 모두 원화로 ${compactSignedKrw(shownSummary.totalIncomeKrw)}`
-        : overviewTotalIncomeDetail(shownSummary),
-      icon: <LineChart />,
-      tone: (shownSummary?.totalIncomeKrw ?? 0) >= 0 ? "positive" : "negative",
-      disabled: !shownSummary
-    },
-    {
-      key: "total-cost",
-      detailKey: "total-cost",
-      title: "원금",
-      value: isNativeView ? <CurrencyAmount amounts={assetAmounts(shownAssets, "cost")} /> : compactKrw(shownSummary?.totalCostKrw ?? 0),
-      detail: "지금 보유한 자산의 매수 원가",
-      icon: <WalletCards />,
-      disabled: !shownSummary
-    }
-  ];
-  const dayChange = shownSummary?.dayChange ?? null;
-  const dayChangeKrw = dayChange ? dayChange.priceKrw + dayChange.fxKrw : null;
-  const movers = mergedMovers(dayChange?.movers ?? [], shownAssets).slice(0, 3);
-  const monthChange = shownSummary ? assetChange(shownSummary, scopeView?.history ?? comparisonHistory, "1m") : null;
-  const investmentLabels = investmentTypes.filter((type) => shownSummary?.assets.some((asset) => asset.type === type)).map((type) => assetLabels[type]);
-  const holdingRate = (shownSummary && (investmentLabels.length > 0 ? investmentReturnRate(shownSummary.assets) : shownSummary.totalGainRate)) ?? null;
-  const todos = shownSummary ? overviewTodos(shownSummary.assets, targetDate) : [];
   const editingAssetPurchases = editingAssetId
     ? transactions.filter((item) => item.transactionType === "buy" && item.assetId !== null && editingAssetLotIds.includes(item.assetId))
     : [];
@@ -1279,144 +1133,28 @@ export function App() {
         <ScopeControl held={heldTypes} value={scopeTypes} onChange={changeScope} />
       )}
 
-      {tab === "overview" && (
-        <>
-          <section className="heroCard">
-            <div className="heroPrimary">
-              <div className="heroAssetTotal">
-                <span>{shownTitle}</span>
-                <strong>{formatKrw(shownSummary?.totalValueKrw ?? 0)}</strong>
-                {isNativeView && overviewCurrencyBreakdown && <CurrencyAmount amounts={breakdownAmounts(overviewCurrencyBreakdown, "value")} />}
-              </div>
-              <dl className="heroReturns">
-                <div>
-                  <dt>직전 거래일 대비</dt>
-                  <dd className={gainClass(dayChangeKrw ?? 0)}>{dayChangeKrw === null ? "-" : compactSignedKrw(dayChangeKrw)}</dd>
-                </div>
-                <div>
-                  <dt>최근 1개월</dt>
-                  <dd className={gainClass(monthChange?.profitKrw ?? 0)}>
-                    {monthChange ? compactSignedKrw(monthChange.profitKrw) : "-"}
-                    {monthChange && <small>{formatSignedPercent(monthChange.profitRate)}</small>}
-                  </dd>
-                </div>
-                <div>
-                  <dt>보유 수익률</dt>
-                  <dd className={gainClass(holdingRate ?? 0)}>{formatSignedPercent(holdingRate)}</dd>
-                </div>
-              </dl>
-              {!scopeView && scopeViews.length > 1 && (
-                <dl className="heroScopes">
-                  {scopeViews.map((view) => {
-                    const change = assetChange(view.summary, view.history, "1m");
-                    return (
-                      <div key={view.types.join()}>
-                        <dt>{scopeTitle(view.types, heldTypes)}</dt>
-                        <dd>
-                          {compactKrw(view.summary.totalValueKrw)}
-                          {change && <small className={gainClass(change.profitKrw)}>1개월 {formatSignedPercent(change.profitRate)}</small>}
-                        </dd>
-                      </div>
-                    );
-                  })}
-                </dl>
-              )}
-              <small>{isNativeView && "총자산과 변화, 수익률은 달러 자산을 원화로 환산한 값입니다. "}손익은 환율 변화까지 포함합니다.{investmentLabels.length > 0 && ` 보유 수익률은 ${investmentLabels.join("·")} 기준입니다.`}</small>
-            </div>
-          </section>
-
-          <div className="overviewHighlights">
-            <section className="panel">
-              <h2>챙길 일</h2>
-              {todos.length === 0 && <span className="emptyText">반년 안에 챙길 일이 없습니다.</span>}
-              {todos.map((todo) => (
-                <div className={todo.isUrgent ? "riskInsightItem warning" : "riskInsightItem"} key={todo.key}>
-                  <strong>{todo.title}</strong>
-                  <span>{todo.detail}</span>
-                </div>
-              ))}
-            </section>
-            <section className="panel">
-              <h2>많이 움직인 종목</h2>
-              {movers.length === 0 && <span className="emptyText">직전 거래일과 비교할 시세가 없습니다.</span>}
-              {movers.map((mover) => (
-                <StockButton className="performanceRow" key={mover.key} name={mover.name} tickers={mover.tickers}>
-                  <span>
-                    <strong>{mover.name}</strong>
-                  </span>
-                  <span>
-                    <b className={gainClass(mover.changeKrw)}>{isNativeView && mover.changeUsd !== null ? formatSignedUsd(mover.changeUsd) : compactSignedKrw(mover.changeKrw)}</b>
-                    <em className={gainClass(mover.changeKrw)}>{formatSignedPercent(mover.rate)}</em>
-                  </span>
-                </StockButton>
-              ))}
-            </section>
-          </div>
-
-          <MetricGrid
-            className="metricGrid"
-            ariaLabel="자산 지표"
-            metrics={overviewMetrics}
-            activeMetric={activeOverviewMetric}
-            activeDetail={activeOverviewDetail}
-            detailPanelIdPrefix="overview-metric-detail"
-            currencyView={overviewCurrencyView}
-            onToggle={toggleOverviewMetric}
-            onClose={() => setActiveOverviewMetric(null)}
-          />
-
-          <section className="panel analysisPanel">
-            <div className="sectionHeader">
-              <div>
-                <h2>자산 분석</h2>
-                <span>분류를 누르면 세부 종목을 보여 줍니다.</span>
-              </div>
-            </div>
-            {overviewCurrencyBreakdown && <CurrencyComposition breakdown={overviewCurrencyBreakdown} />}
-            <AllocationAnalysis
-              items={shownSummary?.byTypeDetails ?? []}
-              assets={shownSummary?.assets ?? []}
-              labels={assetLabels}
-              currencyView={overviewCurrencyView}
-            />
-          </section>
-
-          <section className="panel chartPanel">
-            <div className="sectionHeader">
-              <div>
-                <h2>기간별 추이</h2>
-                <span>{isNativeView && "달러 자산은 원화로 환산합니다. "}세로축은 변화가 보이도록 맞춰, 0부터 시작하지 않을 수 있습니다.</span>
-              </div>
-              <div className="sectionControls trendControls">
-                <Segmented label="추이 보기 방식" options={{ total: "평가액", liquid: "현금화 가능", table: "표" }} value={trendView} onChange={setTrendView} />
-                <Segmented label="추이 기간" options={rangeLabels} value={range} onChange={changeRange} />
-              </div>
-            </div>
-            {trendView !== "table" ? (
-              <TimelineChart points={shownHistory} figure={trendView === "liquid" ? "liquidValueKrw" : "totalValueKrw"} basisDate={targetDate} isUpdating={isHistoryUpdating} />
-            ) : (
-              <LiquidityReleaseTable assets={shownSummary?.assets ?? []} points={shownHistory} />
-            )}
-          </section>
-
-          <section className="panel">
-            <div className="sectionHeader">
-              <div>
-                <h2>계좌 구분</h2>
-                <span>계좌를 누르면 보유 종목을 보여 줍니다.</span>
-              </div>
-            </div>
-            <AccountBreakdownList items={shownSummary?.byAccountDetails ?? []} assets={shownSummary?.assets ?? []} currencyView={overviewCurrencyView} />
-          </section>
-        </>
+      {tab === "overview" && shownSummary && (
+        <OverviewView
+          summary={shownSummary}
+          title={shownTitle}
+          scopeTypes={scopeView?.types ?? null}
+          history={scopeView?.history ?? history}
+          transactions={shownTransactions}
+          accounts={accounts}
+          incomes={simulationIncomes}
+          currencyView={overviewCurrencyView}
+          range={range}
+          onRangeChange={setRange}
+          mode={trendMode}
+          onModeChange={setTrendMode}
+          isUpdating={isHistoryUpdating}
+        />
       )}
 
       {tab === "insights" && (
         <ComparisonDashboardView
           summary={shownSummary}
-          history={scopeView?.history ?? comparisonHistory}
           transactions={shownTransactions}
-          title={shownTitle}
           mergeView={mergeView}
           onMergeViewChange={changeMergeView}
         />

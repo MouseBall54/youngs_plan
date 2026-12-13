@@ -2,7 +2,7 @@ import { ReactNode, useState } from "react";
 import { CurrencyAmount } from "./CurrencyAmount";
 import { StockButton } from "./StockChart";
 import { assetAmounts, breakdownAmounts, buildOverviewCurrencyBreakdown } from "./currencySummary";
-import type { AssetValuation, BreakdownItem } from "./types";
+import type { AssetType, AssetValuation, BreakdownItem } from "./types";
 import {
   allocationColors,
   compactKrw,
@@ -12,7 +12,8 @@ import {
   formatSignedKrw,
   formatSignedPercent,
   formatUsd,
-  gainClass
+  gainClass,
+  typeColors
 } from "./format";
 import type { OverviewCurrencyBreakdown, RealizedGainCurrencyView } from "./model";
 import { type AssetDetailItem, assetDetailItems, roundNumber } from "./assetRows";
@@ -44,9 +45,9 @@ function AllocationPie({
     <div className="pieBlock">
       <svg viewBox="0 0 120 120" className="pieChart" role="img" aria-label="자산 점유율 파이차트">
         <circle className="pieBase" cx="60" cy="60" r="42" />
-        {visibleItems.map((item, index) => {
+        {visibleItems.map((item) => {
           const length = (item.valueKrw / total) * 263.89;
-          const color = allocationColors[index % allocationColors.length];
+          const color = typeColors[item.key as AssetType];
           const circle = (
             <circle
               className={activeCategory === item.key ? "pieSlice active" : "pieSlice"}
@@ -110,8 +111,8 @@ export function AllocationAnalysis({
       />
       <div className="allocationBreakdownList">
         <AllocationListHeader labels={["분류", "평가액", "비중"]} />
-        {visibleItems.map((item, index) => {
-          const color = allocationColors[index % allocationColors.length];
+        {visibleItems.map((item) => {
+          const color = typeColors[item.key as AssetType];
           const isActive = activeBreakdownCategory === item.key;
           const groupAssets = categoryAssetsForBreakdown(assets, item.key);
           const details = isActive ? activeDetails : [];
@@ -487,5 +488,28 @@ export function CurrencyComposition({ breakdown }: { breakdown: OverviewCurrency
         </div>
       </dl>
     </div>
+  );
+}
+
+/** What is held in each currency, in that currency. */
+export function CurrencyHoldings({ assets }: { assets: AssetValuation[] }) {
+  const totalValueKrw = assets.reduce((sum, asset) => sum + asset.valueKrw, 0);
+  return (
+    <>
+      {[
+        { label: "달러 자산", isUsd: true },
+        { label: "원화 자산", isUsd: false }
+      ].map(({ label, isUsd }) => {
+        const group = assets.filter((asset) => (asset.currency.toUpperCase() === "USD") === isUsd && asset.valueKrw > 0);
+        if (group.length === 0) return null;
+        const groupValueKrw = group.reduce((sum, asset) => sum + asset.valueKrw, 0);
+        return (
+          <section key={label}>
+            <h3>{label}</h3>
+            <AllocationDetailList details={assetDetailItems(group, groupValueKrw, totalValueKrw)} groupShareLabel="통화 내" currencyView="native" />
+          </section>
+        );
+      })}
+    </>
   );
 }

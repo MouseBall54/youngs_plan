@@ -12,3 +12,15 @@ export function timelineChartYAxisTicks(values: number[], intervals = 4): number
   const last = Math.max(first + 1, Math.ceil(max / step));
   return Array.from({ length: last - first + 1 }, (_, index) => (first + index) * step);
 }
+
+/** Round ticks around 0 for bars that go both ways. */
+export function signedChartTicks(values: number[], intervals = 4): number[] {
+  const max = Math.max(0, ...values);
+  const min = Math.min(0, ...values);
+  const rough = Math.max(1, max - min) / intervals;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].find((multiplier) => multiplier * magnitude >= rough)! * magnitude;
+  const first = Math.floor(min / step);
+  const last = Math.max(first + 1, Math.ceil(max / step));
+  return Array.from({ length: last - first + 1 }, (_, index) => (first + index) * step);
+}

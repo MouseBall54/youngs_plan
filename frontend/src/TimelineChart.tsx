@@ -1,7 +1,8 @@
-import { KeyboardEvent, memo, PointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { timelineChartYAxisTicks } from "./chartScale";
-import type { HistoryPoint } from "./types";
-import { compactKrw, compactSignedKrw, formatAxisKrw, formatDisplayDate, historyRangeDays, shiftDate, today } from "./format";
+import { memo, type PointerEvent, type ReactNode, useMemo, useRef, useState } from "react";
+import { signedChartTicks, timelineChartYAxisTicks } from "./chartScale";
+import type { HistoryChange } from "./insights";
+import type { AssetType, HistoryPoint } from "./types";
+import { assetLabels, formatAxisKrw, formatDisplayDate, formatKrw, formatSignedKrw, gainClass, historyRangeDays, shiftDate, typeColors } from "./format";
 
 export function historyPointsForRange(points: HistoryPoint[], targetDate: string, range: string) {
   if (range === "all") return points;
@@ -11,185 +12,251 @@ export function historyPointsForRange(points: HistoryPoint[], targetDate: string
   return points.filter((point) => point.date >= startDate && point.date <= targetDate);
 }
 
-export const TimelineChart = memo(function TimelineChart({
-  points,
-  figure,
-  basisDate,
-  isUpdating = false
+const width = 340;
+const height = 200;
+const left = 46;
+const right = 8;
+const top = 10;
+const bottom = 8;
+const plotWidth = width - left - right;
+
+/** The frame both charts share: y-axis lines, and picking a column by finger, mouse or arrow keys. */
+function ChartFrame({
+  label,
+  ticks,
+  toY,
+  dates,
+  activeIndex,
+  indexAt,
+  followsPointer = false,
+  isUpdating,
+  onPick,
+  children
 }: {
-  points: HistoryPoint[];
-  figure: "totalValueKrw" | "liquidValueKrw";
-  basisDate: string;
-  isUpdating?: boolean;
+  label: string;
+  ticks: number[];
+  toY: (value: number) => number;
+  dates: Array<{ date: string }>;
+  activeIndex: number;
+  indexAt: (x: number) => number;
+  followsPointer?: boolean;
+  isUpdating: boolean;
+  /** Null once the chart is left. */
+  onPick: (index: number | null) => void;
+  children: ReactNode;
 }) {
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const chartRef = useRef<HTMLDivElement | null>(null);
-  const width = 340;
-  const height = 170;
-  const leftPadding = 46;
-  const rightPadding = 14;
-  const topPadding = 16;
-  const bottomPadding = 24;
-  const chartBottom = height - bottomPadding;
-  const chartData = useMemo(() => {
-    const yTicks = timelineChartYAxisTicks(points.map((point) => point[figure]));
-    const minValue = yTicks[0];
-    const maxValue = yTicks[yTicks.length - 1];
-    const xStep = points.length > 1 ? (width - leftPadding - rightPadding) / (points.length - 1) : 0;
-    const toX = (index: number) => (points.length > 1 ? leftPadding + index * xStep : (leftPadding + width - rightPadding) / 2);
-    const toY = (value: number) => chartBottom - ((value - minValue) / (maxValue - minValue)) * (chartBottom - topPadding);
-    const linePoints = points.map((point, index) => [toX(index), toY(point[figure])]);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const pick = (index: number) => onPick(Math.max(0, Math.min(dates.length - 1, index)));
 
-    const todayIndex = points.filter((point) => point.date <= today).length - 1;
-    const hasFuture = todayIndex >= 0 && todayIndex < points.length - 1;
-    const pastEnd = hasFuture ? todayIndex + 1 : points.length;
-    const toLine = (line: number[][]) => line.map(([x, y]) => `${x},${y}`).join(" ");
-
-    return {
-      yTicks,
-      xStep,
-      toX,
-      toY,
-      line: toLine(linePoints.slice(0, pastEnd)),
-      futureLine: hasFuture ? toLine(linePoints.slice(todayIndex)) : "",
-      todayX: hasFuture ? toX(todayIndex) : null,
-      legendPoint: points.filter((point) => point.date <= basisDate).at(-1) ?? points[points.length - 1],
-      axisPoints: chartAxisPoints(points)
-    };
-  }, [chartBottom, leftPadding, rightPadding, topPadding, width, points, figure, basisDate]);
-  const { yTicks, xStep, toX, toY, line, futureLine, todayX, legendPoint, axisPoints } = chartData;
-  const activePoint = activeIndex === null ? null : points[activeIndex];
-  const activeX = activeIndex === null ? 0 : toX(activeIndex);
-  const labelX = activeX > width / 2 ? activeX - 120 : activeX + 8;
-  const markerIndexes = useMemo(() => visibleTimelineMarkerIndexes(points.length, activeIndex), [points.length, activeIndex]);
-
-  useEffect(() => {
-    setActiveIndex((current) => (current !== null && current >= points.length ? null : current));
-  }, [points.length]);
-
-  function moveActivePoint(delta: number) {
-    setActiveIndex((current) => {
-      if (points.length === 0) return null;
-      const baseIndex = current ?? (delta > 0 ? -1 : points.length);
-      return Math.max(0, Math.min(points.length - 1, baseIndex + delta));
-    });
-  }
-
-  function handleChartKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    moveActivePoint(event.key === "ArrowRight" ? 1 : -1);
-  }
-
-  function selectPoint(event: PointerEvent<SVGSVGElement>, shouldFocus = false) {
-    if (points.length === 0) return;
-    if (shouldFocus) chartRef.current?.focus({ preventScroll: true });
+  function pickAt(event: PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
-    const chartRight = width - rightPadding;
-    const x = Math.max(leftPadding, Math.min(chartRight, ((event.clientX - rect.left) / rect.width) * width));
-    const index = points.length > 1 ? Math.round((x - leftPadding) / (xStep || 1)) : 0;
-    setActiveIndex(Math.max(0, Math.min(points.length - 1, index)));
-  }
-
-  if (points.length === 0) {
-    return (
-      <div className="chartWrap chartWrapEmpty" aria-busy={isUpdating}>
-        <span className="emptyText">{isUpdating ? "추이 데이터를 불러오는 중입니다." : "표시할 추이 데이터가 없습니다."}</span>
-      </div>
-    );
+    pick(indexAt(((event.clientX - rect.left) / rect.width) * width));
   }
 
   return (
     <div
-      ref={chartRef}
+      ref={ref}
       className={`chartWrap${isUpdating ? " isUpdating" : ""}`}
       aria-busy={isUpdating}
-      aria-label="자산 추이 그래프. 좌우 화살표로 선택 시점을 이동할 수 있습니다."
-      onBlur={() => setActiveIndex(null)}
-      onKeyDown={handleChartKeyDown}
+      aria-label={`${label}. 좌우 화살표로 시점을 옮길 수 있습니다.`}
       role="group"
       tabIndex={0}
+      onBlur={() => onPick(null)}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        pick(activeIndex + (event.key === "ArrowRight" ? 1 : -1));
+      }}
     >
       {isUpdating && <span className="chartUpdateBadge">업데이트 중</span>}
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label="자산 추이 그래프"
-        onPointerDown={(event) => selectPoint(event, true)}
+        aria-label={label}
+        onPointerDown={(event) => {
+          ref.current?.focus({ preventScroll: true });
+          pickAt(event);
+        }}
         onPointerMove={(event) => {
-          if (event.pointerType === "touch" && event.buttons === 0) return;
-          selectPoint(event);
+          if (event.buttons > 0 || (followsPointer && event.pointerType === "mouse")) pickAt(event);
         }}
         onPointerLeave={() => {
-          if (document.activeElement !== chartRef.current) setActiveIndex(null);
+          if (document.activeElement !== ref.current) onPick(null);
         }}
       >
         <g className="chartGrid">
-          {yTicks.map((tick, index) => (
-            <g className="chartYAxisTick" key={`${tick}-${index}`}>
-              <line x1={leftPadding} x2={width - rightPadding} y1={toY(tick)} y2={toY(tick)} />
-              <text x="4" y={toY(tick)} dominantBaseline="middle">
+          {ticks.map((tick) => (
+            <g className="chartYAxisTick" key={tick}>
+              <line className={tick === 0 ? "zero" : undefined} x1={left} x2={width - right} y1={toY(tick)} y2={toY(tick)} />
+              <text x="2" y={toY(tick)} dominantBaseline="middle">
                 {formatAxisKrw(tick)}
               </text>
             </g>
           ))}
         </g>
-        <polyline points={line} className="totalLine" vectorEffect="non-scaling-stroke" />
-        {todayX !== null && (
-          <g className="chartFuture">
-            <polyline points={futureLine} className="totalLine" vectorEffect="non-scaling-stroke" />
-            <line x1={todayX} x2={todayX} y1={topPadding} y2={chartBottom} vectorEffect="non-scaling-stroke" />
-            <text x={todayX} y={topPadding - 5} textAnchor="middle">
-              오늘
-            </text>
-          </g>
-        )}
-        {markerIndexes.map((index) => {
-          const point = points[index];
-          return <circle className="chartMarker" key={point.date} cx={toX(index)} cy={toY(point[figure])} r="1.7" />;
-        })}
-        {activePoint && (
-          <g className="chartTooltip">
-            <line x1={activeX} x2={activeX} y1={topPadding} y2={chartBottom} vectorEffect="non-scaling-stroke" />
-            <circle className="activeTotalPoint" cx={activeX} cy={toY(activePoint[figure])} r="4.2" />
-            <rect x={labelX} y="12" width="112" height="72" rx="8" />
-            <text className="tooltipDate" x={labelX + 9} y="29">
-              {formatDisplayDate(activePoint.date)}
-              {activePoint.date > today ? " 예상" : ""}
-            </text>
-            <text x={labelX + 9} y="47">
-              전체 {compactKrw(activePoint.totalValueKrw)}
-            </text>
-            <text x={labelX + 9} y="62">
-              현금화 {compactKrw(activePoint.liquidValueKrw)}
-            </text>
-            <text x={labelX + 9} y="77">
-              손익 {compactSignedKrw(activePoint.totalIncomeKrw ?? activePoint.gainKrw)}
-            </text>
-          </g>
-        )}
+        {children}
       </svg>
-      <div className="chartAxis">
-        {axisPoints.map((point) => (
-          <span key={`${point.date}-${point.align}`} className={point.align}>
-            {formatDisplayDate(point.date)}
-          </span>
+      <div className="chartAxis trendAxis">
+        {chartAxisPoints(dates).map((point) => (
+          <span key={point.date}>{point.date.replaceAll("-", ".")}</span>
         ))}
       </div>
-      <div className="chartLegend">
-        <span>{formatDisplayDate(legendPoint.date)} 기준</span>
-        <span>
-          전체 {compactKrw(legendPoint.totalValueKrw)}
-        </span>
-        <span>
-          현금화 가능 {compactKrw(legendPoint.liquidValueKrw)}
-        </span>
-        <span>누적 손익 {compactSignedKrw(legendPoint.totalIncomeKrw ?? legendPoint.gainKrw)}</span>
-      </div>
-      {todayX !== null && <p className="chartNote">점선은 지금 자산이 그대로라고 가정하고 제한 해제일만 반영한 예상입니다.</p>}
     </div>
   );
+}
+
+const yScale = (ticks: number[]) => {
+  const min = ticks[0];
+  const span = ticks[ticks.length - 1] - min;
+  return (value: number) => height - bottom - ((value - min) / span) * (height - top - bottom);
+};
+
+/** Total assets by day: one line, or a band for each asset type. Picking a day shows its amounts below. */
+export const TrendChart = memo(function TrendChart({ points, isByType, isUpdating }: { points: HistoryPoint[]; isByType: boolean; isUpdating: boolean }) {
+  const [pickedIndex, setPickedIndex] = useState<number | null>(null);
+  const drawing = useMemo(() => {
+    const types = (Object.keys(typeColors) as AssetType[]).filter((type) => points.some((point) => point.byType[type]));
+    const totals = points.map((point) => point.totalValueKrw);
+    const ticks = isByType ? signedChartTicks(totals) : timelineChartYAxisTicks(totals);
+    const toY = yScale(ticks);
+    const toX = (index: number) => left + (points.length > 1 ? (index / (points.length - 1)) * plotWidth : plotWidth / 2);
+    const coordinates = (values: number[]) => values.map((value, index) => `${toX(index).toFixed(1)},${toY(value).toFixed(1)}`);
+    let floor = points.map(() => 0);
+    const bands = isByType
+      ? types.map((type) => {
+          const ceiling = points.map((point, index) => floor[index] + (point.byType[type] ?? 0));
+          const band = { type, points: [...coordinates(ceiling), ...coordinates(floor).reverse()].join(" ") };
+          floor = ceiling;
+          return band;
+        })
+      : [];
+    return { types, ticks, toX, toY, bands, line: coordinates(totals).join(" ") };
+  }, [points, isByType]);
+
+  if (points.length === 0) return <ChartEmpty isUpdating={isUpdating} />;
+
+  const { types, ticks, toX, toY, bands, line } = drawing;
+  const activeIndex = Math.min(pickedIndex ?? points.length - 1, points.length - 1);
+  const active = points[activeIndex];
+  const figures = isByType
+    ? types.map((type) => ({ label: assetLabels[type], value: active.byType[type] ?? 0, color: typeColors[type] }))
+    : [
+        { label: "누적 손익", value: active.totalIncomeKrw, signed: true },
+        { label: "현금화 가능", value: active.liquidValueKrw }
+      ];
+
+  return (
+    <>
+      <ChartFrame
+        label={isByType ? "자산별 추이 그래프" : "총자산 추이 그래프"}
+        ticks={ticks}
+        toY={toY}
+        dates={points}
+        activeIndex={activeIndex}
+        indexAt={(x) => Math.round(((x - left) / plotWidth) * (points.length - 1))}
+        followsPointer
+        isUpdating={isUpdating}
+        onPick={setPickedIndex}
+      >
+        {bands.map((band) => (
+          <polygon className="trendBand" key={band.type} points={band.points} fill={typeColors[band.type]} />
+        ))}
+        {!isByType && <polyline className="totalLine" points={line} />}
+        {pickedIndex !== null && <line className="trendCursor" x1={toX(activeIndex)} x2={toX(activeIndex)} y1={top} y2={height - bottom} />}
+        {(pickedIndex !== null || !isByType) && <circle className="activeTotalPoint" cx={toX(activeIndex)} cy={toY(active.totalValueKrw)} r="3.5" />}
+      </ChartFrame>
+      <dl className="trendFigures">
+        <div className="trendTotal">
+          <dt>{formatDisplayDate(active.date)}</dt>
+          {pickedIndex !== null && <dd>{formatKrw(active.totalValueKrw)}</dd>}
+        </div>
+        {figures.map((figure) => (
+          <div key={figure.label}>
+            <dt>
+              {"color" in figure && <i style={{ background: figure.color }} />}
+              {figure.label}
+            </dt>
+            <dd className={"signed" in figure ? gainClass(figure.value) : undefined}>{"signed" in figure ? formatSignedKrw(figure.value) : formatKrw(figure.value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
 });
+
+/** Each month's change, split into money moved and investment profit. */
+export const MonthChart = memo(function MonthChart({
+  months,
+  activeIndex,
+  isUpdating,
+  onPick
+}: {
+  months: HistoryChange[];
+  activeIndex: number;
+  isUpdating: boolean;
+  onPick: (index: number) => void;
+}) {
+  if (months.length === 0) return <ChartEmpty isUpdating={isUpdating} />;
+
+  const ticks = signedChartTicks(
+    months.flatMap((month) => [Math.max(0, month.flowKrw) + Math.max(0, month.profitKrw), Math.min(0, month.flowKrw) + Math.min(0, month.profitKrw)])
+  );
+  const toY = yScale(ticks);
+  const slot = plotWidth / months.length;
+  const barWidth = Math.min(22, slot * 0.7);
+  const bar = (from: number, to: number, className: string) => (
+    <rect className={className} width={barWidth} y={toY(Math.max(from, to))} height={Math.abs(toY(from) - toY(to))} />
+  );
+
+  return (
+    <>
+      <ChartFrame
+        label="월별 자산 변화 그래프"
+        ticks={ticks}
+        toY={toY}
+        dates={months.map((month) => ({ date: month.now.date.slice(0, 7) }))}
+        activeIndex={activeIndex}
+        indexAt={(x) => Math.floor((x - left) / slot)}
+        isUpdating={isUpdating}
+        onPick={(index) => index !== null && onPick(index)}
+      >
+        <rect className="monthCursor" x={left + activeIndex * slot} y={top} width={slot} height={height - top - bottom} />
+        {months.map((month, index) => {
+          // Same direction: the profit sits on top of the money moved.
+          const start = month.flowKrw * month.profitKrw > 0 ? month.flowKrw : 0;
+          return (
+            <g key={month.now.date} transform={`translate(${left + index * slot + (slot - barWidth) / 2} 0)`}>
+              {bar(0, month.flowKrw, "flowBar")}
+              {bar(start, start + month.profitKrw, month.profitKrw < 0 ? "lossBar" : "gainBar")}
+            </g>
+          );
+        })}
+      </ChartFrame>
+      <div className="chartLegend">
+        <span>
+          <i className="flowDot" />
+          입출금
+        </span>
+        <span>
+          <i className="gainDot" />
+          투자 이익
+        </span>
+        <span>
+          <i className="lossDot" />
+          투자 손실
+        </span>
+      </div>
+    </>
+  );
+});
+
+function ChartEmpty({ isUpdating }: { isUpdating: boolean }) {
+  return (
+    <div className="chartWrap" aria-busy={isUpdating}>
+      <span className="emptyText">{isUpdating ? "추이 데이터를 불러오는 중입니다." : "표시할 추이 데이터가 없습니다."}</span>
+    </div>
+  );
+}
 
 export function chartAxisPoints(points: Array<{ date: string }>) {
   if (points.length === 0) {

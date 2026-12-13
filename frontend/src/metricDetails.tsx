@@ -37,21 +37,6 @@ import type {
 import { expandSimulationIncomeEvents, simulationLockedItemMeta } from "./simulationModel";
 import { formatNativeAmount } from "./assetRows";
 
-export function overviewTotalIncomeDetail(summary: Summary | null) {
-  if (!summary) return "데이터 대기 중";
-
-  const parts = [
-    `평가 ${compactSignedKrw(summary.unrealizedGainKrw)}`,
-    `실현 ${compactSignedKrw(summary.realizedGainKrw)}`
-  ];
-
-  if (summary.dividendIncomeKrw !== 0) {
-    parts.push(`배당 ${compactSignedKrw(summary.dividendIncomeKrw)}`);
-  }
-
-  return parts.join(" · ");
-}
-
 export function buildSummaryMetricDetails(summary: Summary, transactions: AssetTransaction[], basisDate: string) {
   const details = new Map<string, MetricDetail>();
   const assets = summary.assets;

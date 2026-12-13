@@ -269,7 +269,8 @@ export function buildProjectionHistory(
       realizedGainKrw: summary.realizedGainKrw,
       dividendIncomeKrw: summary.dividendIncomeKrw,
       totalIncomeKrw: summary.totalIncomeKrw,
-      fxGainKrw: roundKrw(fxGainKrw)
+      fxGainKrw: roundKrw(fxGainKrw),
+      byType: summary.byType
     };
   });
 }
