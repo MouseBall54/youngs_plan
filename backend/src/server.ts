@@ -50,6 +50,7 @@ import { validationMessage } from "./validation.js";
 import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdBaseRates, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
 import { buildOverseasTax, type BaseRate } from "./overseasTax.js";
 import type { AssetType, AssetWithAccount, DashboardData } from "./types.js";
+import { buildYearReview, type BenchmarkCloses } from "./yearReview.js";
 import type { HistoricalValuationData } from "./valuation.js";
 import { buildHoldingHistories, buildProjectionHistory, dayChange, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
 
@@ -570,6 +571,67 @@ app.get("/api/tax/overseas", async (req, res, next) => {
     const firstTrade = transactions.filter((item) => item.assetMarket === "us").at(-1)?.transactionDate ?? today();
     const { rates, isOfficialRate } = await loadBaseRates(firstTrade);
     res.json({ ...buildOverseasTax(year, today(), transactions, assets, rates), isOfficialRate });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const benchmarkIndexes = [
+  { key: "world", name: "세계 주식 (ACWI)", symbol: "ACWI", currency: "USD" },
+  { key: "sp500", name: "미국 S&P 500", symbol: "^GSPC", currency: "USD" },
+  { key: "nasdaq", name: "미국 나스닥", symbol: "^IXIC", currency: "USD" },
+  { key: "kospi", name: "한국 코스피", symbol: "^KS11", currency: "KRW" },
+  { key: "kosdaq", name: "한국 코스닥", symbol: "^KQ11", currency: "KRW" }
+];
+let benchmarkCache: { key: string; readAt: number; indexes: BenchmarkCloses[] } | null = null;
+
+/** Indexes that cannot be read are left out; the rest of the review does not need them. */
+async function loadBenchmarks(startDate: string, endDate: string): Promise<BenchmarkCloses[]> {
+  const key = `${startDate}:${endDate}`;
+  if (benchmarkCache?.key === key && Date.now() - benchmarkCache.readAt < 3_600_000) return benchmarkCache.indexes;
+  const read = await Promise.all(
+    benchmarkIndexes.map(async ({ symbol, ...index }) => {
+      try {
+        const quotes = await fetchHistoricalQuotes({ ticker: symbol, market: "other", currency: index.currency }, startDate, endDate);
+        return [{ ...index, closes: quotes.map(({ date, price }) => ({ date, price })) }];
+      } catch (error) {
+        console.error(`Failed to read ${symbol}`, error);
+        return [];
+      }
+    })
+  );
+  const indexes = read.flat();
+  if (indexes.length === benchmarkIndexes.length) benchmarkCache = { key, readAt: Date.now(), indexes };
+  return indexes;
+}
+
+app.get("/api/review", async (req, res, next) => {
+  try {
+    const year = z.coerce.number().int().min(2000).max(Number(today().slice(0, 4))).parse(req.query.year);
+    const to = minDate([today(), `${year}-12-31`]);
+    const { assets, data, startDate } = await valuationFor(to, "all");
+    const from = maxDate([startDate, `${year - 1}-12-31`]);
+    const [history, stockHistory, transactions, benchmarks] = await Promise.all([
+      buildScopedHistory(to, ["stock", "dividend", "bond", "savings", "cash"]),
+      buildScopedHistory(to, ["stock", "dividend"]),
+      listTransactions(),
+      loadBenchmarks(shiftDate(from, -14), to)
+    ]);
+    const inYear = (points: typeof history) => points.filter((point) => point.date >= from && point.date <= to);
+    res.json(
+      buildYearReview({
+        year,
+        points: inYear(history),
+        stockPoints: inYear(stockHistory),
+        startHoldings: buildHoldingHistories(assets, from, 1, data),
+        endHoldings: buildHoldingHistories(assets, to, 1, data),
+        transactions,
+        assets: summarizeByDate(assets, to, {}, data).assets,
+        prices: data.prices ?? [],
+        fxRates: data.fxRates ?? [],
+        benchmarks
+      })
+    );
   } catch (error) {
     next(error);
   }

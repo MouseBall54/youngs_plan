@@ -305,3 +305,63 @@ export type OverseasTax = {
   isOfficialRate: boolean;
   people: OverseasTaxPerson[];
 };
+
+export type YearReviewBenchmark = {
+  key: string;
+  name: string;
+  /** Price change in its own currency, without dividends. Rates are fractions. */
+  rate: number;
+  krwRate: number;
+  end: number;
+  high: { date: string; price: number };
+  /** Gain had the same money gone into it on the same days. */
+  sameMoneyGainKrw: number;
+};
+
+export type YearReviewHolding = {
+  key: string;
+  name: string;
+  gainKrw: number;
+  buyCount: number;
+  /** Buys below the average price paid until then. */
+  lowerBuyCount: number;
+  lowerBuyKrw: number;
+};
+
+/** A year of the financial assets, so without real estate. */
+export type YearReview = {
+  year: number;
+  from: string;
+  to: string;
+  startKrw: number;
+  endKrw: number;
+  /** Price, exchange and income gains together. */
+  gainKrw: number;
+  fxKrw: number;
+  incomeKrw: number;
+  priceKrw: number;
+  /** Money put in less money taken out. */
+  flowKrw: number;
+  /** Time-weighted: money moving in or out does not change it. */
+  rate: number;
+  stockRate: number;
+  best: { date: string; gainKrw: number };
+  drawdown: { rate: number; from: string; to: string };
+  months: Array<{ month: string; rate: number; gainKrw: number; flowKrw: number }>;
+  benchmarks: YearReviewBenchmark[];
+  holdings: YearReviewHolding[];
+  sales: Array<{ key: string; name: string; soldKrw: number; nowKrw: number }>;
+  holds: {
+    totalKrw: number;
+    realEstateKrw: number;
+    stockKrw: number;
+    cashKrw: number;
+    dollarKrw: number;
+    /** Funds sold in won that hold US stocks, going by their names. */
+    usFundKrw: number;
+    people: number;
+    usdRate: number;
+    topStocks: Array<{ name: string; valueKrw: number }>;
+    maturities: Array<{ name: string; date: string; valueKrw: number }>;
+  };
+};
