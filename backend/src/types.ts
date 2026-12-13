@@ -1,4 +1,4 @@
-export type AssetType = "stock" | "real_estate" | "cash" | "bond" | "dividend";
+export type AssetType = "stock" | "real_estate" | "cash" | "bond" | "dividend" | "savings";
 export type AssetMarket = "domestic" | "us" | "other";
 export type TransactionType = "buy" | "sell" | "dividend" | "maturity" | "deposit";
 export type PriceSource = "manual" | "yahoo" | "stooq";
@@ -76,6 +76,12 @@ export type AssetQuantityHistory = {
   quantity: number | null;
 };
 
+export type AssetValueHistory = {
+  assetId: string;
+  date: string;
+  value: number;
+};
+
 export type CashValueHistory = {
   assetId: string;
   date: string;
@@ -94,6 +100,8 @@ export type AssetTransaction = {
   quantity: number | null;
   price: number | null;
   amount: number | null;
+  /** Commission and tax, in the currency of the trade. */
+  fee: number;
   currency: string;
   fxRateToKrw: number;
   realizedGainKrw: number;
@@ -102,6 +110,8 @@ export type AssetTransaction = {
   createdAt: string;
   assetName: string | null;
   ticker: string | null;
+  assetType: string | null;
+  assetMarket: AssetMarket | null;
   lots: AssetTransactionLot[];
   affectsCash: boolean;
 };
@@ -115,6 +125,8 @@ export type AssetTransactionLot = {
   averageCost: number | null;
   purchaseFxRateToKrw: number;
   realizedGainKrw: number;
+  valuationDate: string;
+  createdAt: string;
 };
 
 export type AssetPosition = AssetValuation & {

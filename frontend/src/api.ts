@@ -1,10 +1,11 @@
 import type {
   Account,
-  AssetMarket,
   AssetPosition,
   AssetTransaction,
+  AssetType,
   DashboardData,
   FxRateResponse,
+  HistoryPoint,
   HistoryResponse,
   PriceRefreshResponse,
   SimulationIncome,
@@ -27,6 +28,10 @@ export async function fetchAccounts(): Promise<Account[]> {
 
 export async function fetchDashboard(date: string): Promise<DashboardData> {
   return request(`/api/dashboard?date=${encodeURIComponent(date)}`);
+}
+
+export async function fetchScope(date: string, types: AssetType[]): Promise<{ summary: Summary; history: HistoryPoint[] }> {
+  return request(`/api/scope?date=${encodeURIComponent(date)}&types=${types.join(",")}`);
 }
 
 export async function fetchDashboardSnapshot(date: string): Promise<DashboardData | null> {
@@ -106,6 +111,21 @@ export async function updateAsset(id: string, input: Record<string, unknown>) {
   });
 }
 
+/** All or nothing: purchases shown as one asset stay together. */
+export async function updateAssets(assets: Array<Record<string, unknown>>) {
+  return request("/api/assets", {
+    method: "PUT",
+    body: JSON.stringify({ assets })
+  });
+}
+
+export async function createCashFlow(input: Record<string, unknown>): Promise<void> {
+  await request("/api/cash-flows", {
+    method: "POST",
+    body: JSON.stringify(input)
+  });
+}
+
 export async function deleteAsset(id: string): Promise<void> {
   await request(`/api/assets/${encodeURIComponent(id)}`, {
     method: "DELETE"
@@ -166,8 +186,8 @@ export async function refreshPrices(): Promise<PriceRefreshResponse> {
   });
 }
 
-export async function searchTickers(query: string, market: AssetMarket): Promise<TickerSearchResponse> {
-  return request(`/api/tickers/search?q=${encodeURIComponent(query)}&market=${encodeURIComponent(market)}`);
+export async function searchTickers(query: string): Promise<TickerSearchResponse> {
+  return request(`/api/tickers/search?q=${encodeURIComponent(query)}`);
 }
 
 export async function fetchUsdKrwRate(date?: string): Promise<FxRateResponse> {

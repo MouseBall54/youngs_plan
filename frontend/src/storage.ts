@@ -1,5 +1,6 @@
-import type { DashboardData, SimulationIncome, Summary } from "./types";
+import type { AssetType, DashboardData, SimulationIncome, Summary } from "./types";
 import {
+  assetLabels,
   dashboardStorageHistoryRange,
   dashboardStorageKey,
   dashboardStorageTransactionLimit,
@@ -9,6 +10,25 @@ import {
 import { type DashboardStorageEnvelope, type SimulationRange, simulationRangeLabels } from "./model";
 import { historyPointsForRange } from "./TimelineChart";
 import { simulationEndDateForRange } from "./simulationModel";
+
+const scopeStorageKey = "youngs-plan-scope";
+
+export function readScopeStorage(): AssetType[] {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(scopeStorageKey) ?? "[]") as unknown;
+    return Array.isArray(stored) ? stored.filter((type): type is AssetType => type in assetLabels) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeScopeStorage(types: AssetType[]) {
+  try {
+    window.localStorage.setItem(scopeStorageKey, JSON.stringify(types));
+  } catch {
+    // Only a remembered choice: the screen still changes.
+  }
+}
 
 export function readDashboardStorage(targetDate: string): DashboardData | null {
   if (typeof window === "undefined") return null;
@@ -73,6 +93,8 @@ function isDashboardStorageEnvelope(value: unknown): value is DashboardStorageEn
 function isDashboardData(value: unknown): value is DashboardData {
   if (!isObjectRecord(value)) return false;
   const data = value as Partial<DashboardData>;
+  // Saved before trades had fees: the rest of their shape is old too.
+  if (Array.isArray(data.transactions) && data.transactions.some((item) => item.fee === undefined)) return false;
 
   return (
     typeof data.date === "string" &&

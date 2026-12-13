@@ -10,7 +10,7 @@ import type {
 } from "./InsightsView";
 import { isZeroQuantityTrade } from "./AssetLists";
 import { assetDetailItems } from "./Allocation";
-import { compactKrw, compactSignedKrw, formatDisplayDate, nativeTransactionAmount, shiftDate } from "./format";
+import { isInternalCashMove, compactKrw, compactSignedKrw, formatDisplayDate, nativeTransactionAmount, shiftDate } from "./format";
 import { roundNumber } from "./assetRows";
 
 export function performanceRows(assets: AssetValuation[], direction: "top" | "bottom"): PerformanceRow[] {
@@ -32,7 +32,7 @@ export function performanceRows(assets: AssetValuation[], direction: "top" | "bo
     }));
 }
 
-const investmentTypes: AssetType[] = ["stock", "dividend", "bond"];
+export const investmentTypes: AssetType[] = ["stock", "dividend", "bond"];
 
 /** Deposits and housing barely move, so they would hide how the investments are doing. */
 export function investmentReturnRate(assets: AssetValuation[]) {
@@ -150,7 +150,7 @@ export function buildTransactionFlow(transactions: AssetTransaction[]): Transact
       return;
     }
 
-    if (transaction.transactionType === "deposit" && (transaction.amount ?? 0) < 0) return;
+    if (transaction.transactionType === "deposit" && ((transaction.amount ?? 0) < 0 || isInternalCashMove(transaction))) return;
 
     if (isZeroQuantityTrade(transaction)) {
       excludedZeroTrades += 1;

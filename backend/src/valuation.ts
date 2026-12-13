@@ -1,6 +1,7 @@
 import type {
   AssetPriceHistory,
   AssetQuantityHistory,
+  AssetValueHistory,
   CashValueHistory,
   AssetWithAccount,
   AssetValuation,
@@ -15,6 +16,8 @@ export type HistoricalValuationData = {
   fxRates?: FxRateHistory[];
   quantities?: AssetQuantityHistory[];
   cashValues?: CashValueHistory[];
+  /** Values entered by hand for assets without a market price. */
+  manualValues?: AssetValueHistory[];
   /** From this date on, assets are valued with their own current price, quantity and cash balance. */
   currentFrom?: string;
 };
@@ -34,7 +37,7 @@ export function estimateAssetCostKrw(
     return roundKrw(asset.quantity * asset.averageCost * asset.purchaseFxRateToKrw);
   }
 
-  if (asset.type === "cash" || asset.type === "real_estate" || asset.type === "bond" || asset.type === "dividend") {
+  if (asset.type === "cash" || asset.type === "real_estate" || asset.type === "savings" || asset.type === "bond" || asset.type === "dividend") {
     return roundKrw((asset.currentValue ?? 0) * asset.purchaseFxRateToKrw);
   }
 
@@ -72,7 +75,7 @@ export function valueAssetsForDate(
   targetDate: string,
   historicalData: HistoricalValuationData = {}
 ): AssetValuation[] {
-  const { prices, fxRates, quantities, cashValues } = historicalLookups(historicalData);
+  const { prices, fxRates, quantities, cashValues, manualValues } = historicalLookups(historicalData);
   const usesCurrentValues = historicalData.currentFrom !== undefined && targetDate >= historicalData.currentFrom;
 
   return assets.map((asset) => {
@@ -88,10 +91,12 @@ export function valueAssetsForDate(
       ? undefined
       : latestOnOrBefore(quantities.get(asset.id) ?? [], targetDate)?.quantity;
     const historicalCash = usesCurrentValues ? undefined : latestOnOrBefore(cashValues.get(asset.id) ?? [], targetDate)?.value;
+    const ownValues = usesCurrentValues ? [] : manualValues.get(asset.id) ?? [];
+    const historicalValue = (latestOnOrBefore(ownValues, targetDate) ?? ownValues[0])?.value;
     const valuedAsset = {
       ...asset,
       quantity: historicalQuantity ?? asset.quantity,
-      currentValue: historicalPrice ?? historicalCash ?? asset.currentValue,
+      currentValue: historicalPrice ?? historicalCash ?? historicalValue ?? asset.currentValue,
       fxRateToKrw: historicalFxRate
     };
     const isHeldByDate = targetDate >= asset.valuationDate;
@@ -347,7 +352,8 @@ function buildLookups(data: HistoricalValuationData) {
       (item) => `${item.baseCurrency.toUpperCase()}:${item.quoteCurrency.toUpperCase()}`
     ),
     quantities: groupByKeySorted(data.quantities ?? [], (item) => item.assetId),
-    cashValues: groupByKeySorted(data.cashValues ?? [], (item) => item.assetId)
+    cashValues: groupByKeySorted(data.cashValues ?? [], (item) => item.assetId),
+    manualValues: groupByKeySorted(data.manualValues ?? [], (item) => item.assetId)
   };
 }
 

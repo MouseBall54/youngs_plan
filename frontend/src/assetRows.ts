@@ -44,7 +44,7 @@ export function sortAssetRows(assets: AssetValuation[], sort: AssetSort) {
   return [...assets].sort(compare[sort]);
 }
 
-export function filterAssetRows(assets: AssetValuation[], query: string, accountId: string, type: AssetType | "all") {
+export function filterAssetRows(assets: AssetValuation[], query: string, accountId: string, types: AssetType[]) {
   const normalizedQuery = normalizeAssetName(query);
 
   return assets.filter((asset) => {
@@ -54,7 +54,7 @@ export function filterAssetRows(assets: AssetValuation[], query: string, account
         .map(normalizeAssetName)
         .some((value) => value.includes(normalizedQuery));
     const matchesAccount = accountId === "all" || asset.accountId === accountId;
-    const matchesType = type === "all" || asset.type === type;
+    const matchesType = types.length === 0 || types.includes(asset.type);
 
     return matchesQuery && matchesAccount && matchesType;
   });

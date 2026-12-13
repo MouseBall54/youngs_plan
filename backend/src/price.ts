@@ -48,14 +48,42 @@ export async function fetchLatestQuote(asset: Pick<AssetWithAccount, "ticker" | 
   return quote;
 }
 
-export async function searchTickers(query: string, market: AssetMarket): Promise<TickerSearchResult[]> {
+export async function searchTickers(query: string, market?: AssetMarket): Promise<TickerSearchResult[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) {
     return [];
   }
 
-  const localResults = market === "domestic" ? searchKoreanTickers(trimmed) : [];
-  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(trimmed)}&quotesCount=12&newsCount=0`;
+  const inMarket = (result: TickerSearchResult) => market === undefined || result.market === market;
+  const [named, yahoo] = await Promise.all([searchNaverTickers(trimmed), searchYahooTickers(trimmed)]);
+  return mergeTickerResults([...named, ...searchKoreanTickers(trimmed), ...yahoo].filter(inMarket)).slice(0, 8);
+}
+
+/** Knows Korean names of US stocks, which Yahoo does not. */
+async function searchNaverTickers(query: string): Promise<TickerSearchResult[]> {
+  try {
+    const response = await fetch(`https://ac.stock.naver.com/ac?q=${encodeURIComponent(query)}&target=stock`, {
+      signal: AbortSignal.timeout(3000)
+    });
+    if (!response.ok) return [];
+    return parseNaverTickers((await response.json()) as Parameters<typeof parseNaverTickers>[0]);
+  } catch {
+    return [];
+  }
+}
+
+export function parseNaverTickers(body: { items?: Array<{ code: string; name: string; typeCode: string; nationCode: string }> }): TickerSearchResult[] {
+  return (body.items ?? []).flatMap((item): TickerSearchResult[] => {
+    if (item.nationCode === "USA") {
+      return [{ symbol: item.code.replace(/[. ]/, "-"), name: item.name, exchange: item.typeCode, market: "us", currency: "USD" }];
+    }
+    const suffix = { KOSPI: ".KS", KOSDAQ: ".KQ" }[item.typeCode];
+    return suffix ? [{ symbol: `${item.code}${suffix}`, name: item.name, exchange: item.typeCode, market: "domestic", currency: "KRW" }] : [];
+  });
+}
+
+async function searchYahooTickers(query: string): Promise<TickerSearchResult[]> {
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=12&newsCount=0`;
   const response = await fetch(url, {
     headers: {
       Accept: "application/json",
@@ -64,7 +92,7 @@ export async function searchTickers(query: string, market: AssetMarket): Promise
   }).catch(() => null);
 
   if (!response?.ok) {
-    return localResults;
+    return [];
   }
 
   const body = (await response.json()) as {
@@ -78,7 +106,7 @@ export async function searchTickers(query: string, market: AssetMarket): Promise
     }>;
   };
 
-  const yahooResults = (body.quotes ?? [])
+  return (body.quotes ?? [])
     .filter((quote) => quote.symbol && isEquityLike(quote.quoteType))
     .map((quote) => ({
       symbol: quote.symbol ?? "",
@@ -87,10 +115,7 @@ export async function searchTickers(query: string, market: AssetMarket): Promise
       market: inferMarket(quote.symbol ?? ""),
       currency: inferCurrency(quote.symbol ?? "")
     }))
-    .filter((quote): quote is TickerSearchResult => quote.market === market && quote.currency !== null)
-    .slice(0, 8);
-
-  return mergeTickerResults([...localResults, ...yahooResults]).slice(0, 8);
+    .filter((quote): quote is TickerSearchResult => quote.currency !== null);
 }
 
 export async function fetchUsdKrwRate(date?: string): Promise<FxQuote> {
