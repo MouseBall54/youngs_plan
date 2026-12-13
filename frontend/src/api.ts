@@ -7,6 +7,7 @@ import type {
   FxRateResponse,
   HistoryPoint,
   HistoryResponse,
+  HoldingHistories,
   PriceRefreshResponse,
   SimulationIncome,
   SimulationIncomeInput,
@@ -33,6 +34,10 @@ export async function fetchDashboard(date: string): Promise<DashboardData> {
 
 export async function fetchScope(date: string, types: AssetType[]): Promise<{ summary: Summary; history: HistoryPoint[] }> {
   return request(`/api/scope?date=${encodeURIComponent(date)}&types=${types.join(",")}`);
+}
+
+export async function fetchHoldingHistories(date: string): Promise<HoldingHistories> {
+  return request(`/api/holdings/history?date=${encodeURIComponent(date)}`);
 }
 
 export async function fetchStockPrices(ticker: string): Promise<StockPrice[]> {

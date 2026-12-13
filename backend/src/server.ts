@@ -50,7 +50,7 @@ import { validationMessage } from "./validation.js";
 import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
 import type { AssetType, AssetWithAccount, DashboardData } from "./types.js";
 import type { HistoricalValuationData } from "./valuation.js";
-import { buildProjectionHistory, dayChange, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
+import { buildHoldingHistories, buildProjectionHistory, dayChange, effectiveLiquidFrom, summarizeByDate } from "./valuation.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
@@ -527,6 +527,18 @@ app.get("/api/scope", async (req, res, next) => {
     const types = z.array(assetTypeSchema).min(1).parse(String(req.query.types ?? "").split(","));
     const [summary, history] = await Promise.all([buildSummary(targetDate, types), buildScopedHistory(targetDate, types)]);
     res.json({ summary, history });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Each stock and bond by day, for the chart that shows them together or one by one. */
+app.get("/api/holdings/history", async (req, res, next) => {
+  try {
+    const targetDate = String(req.query.date ?? today());
+    const { assets, data, startDate } = await valuationFor(targetDate, "all");
+    const days = Math.round((Date.parse(targetDate) - Date.parse(startDate)) / 86_400_000) + 1;
+    res.json(buildHoldingHistories(assets, targetDate, days, data));
   } catch (error) {
     next(error);
   }

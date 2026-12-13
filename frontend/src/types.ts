@@ -242,3 +242,19 @@ export type DashboardData = {
   syncedAt: string;
   isSnapshot: boolean;
 };
+
+/** One stock or bond in one account, by day. The amounts are the same ones the totals are added up from. */
+export type HoldingHistory = {
+  accountId: string;
+  type: AssetType;
+  name: string;
+  ticker: string | null;
+  currency: string;
+  valuesKrw: number[];
+  costsKrw: number[];
+  /** In the currency of the holding. */
+  values: number[];
+  costs: number[];
+};
+
+export type HoldingHistories = { dates: string[]; holdings: HoldingHistory[] };

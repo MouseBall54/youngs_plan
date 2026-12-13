@@ -102,6 +102,7 @@ import { ScopeControl } from "./ScopeControl";
 import { StockProvider } from "./StockChart";
 import { isSale, soldRows } from "./stockTrades";
 import { AssetList, SoldList, TransactionList } from "./AssetLists";
+import { HoldingChart } from "./HoldingChart";
 import { OverviewView, type TrendMode } from "./OverviewView";
 import {
   buildSimulation,
@@ -121,6 +122,8 @@ import {
   formForHeldAsset,
   formFromAsset,
   formFromTransaction,
+  heldByName,
+  isTickerMissing,
   sellTransactionPayload
 } from "./assetPayload";
 
@@ -173,6 +176,8 @@ export function App() {
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
   const [tradePanelFocusRequest, setTradePanelFocusRequest] = useState(0);
   const [tickerResults, setTickerResults] = useState<TickerSearchResult[] | null>(null);
+  /** The name the user said is not among the search results. */
+  const [unlistedName, setUnlistedName] = useState<string | null>(null);
   const [accountForm, setAccountForm] = useState<AccountForm>(emptyAccountForm());
   const [assetForm, setAssetForm] = useState<AssetForm>(emptyAssetForm);
   const [isCashEntry, setIsCashEntry] = useState(false);
@@ -642,6 +647,9 @@ export function App() {
   async function submitAsset(event: FormEvent) {
     event.preventDefault();
     const { form: numericForm, errors } = checkAssetForm(transactionMode, assetForm, editingAssetPurchases.length > 0);
+    const isWithoutTicker = transactionMode === "buy" && isTickerMissing(numericForm);
+    const held = isWithoutTicker ? heldByName(numericForm, positions) : undefined;
+    if (held?.ticker) errors.name = `이미 가진 ${held.name}(${held.ticker})의 티커가 빠졌습니다. 종목 검색 결과에서 골라 주세요.`;
     if (isLoadingFx) errors.assetForm = "환율을 조회하고 있습니다. 잠시 후 다시 저장해 주세요.";
     setFieldErrors(errors);
     setFeedback("");
@@ -650,6 +658,16 @@ export function App() {
     const isNewTrade = !editingTransactionId && !editingAssetId;
     if (isNewTrade && transactions.some((item) => isSameTrade(item, transactionMode, numericForm))) {
       if (!window.confirm("같은 날짜, 같은 금액의 거래가 이미 있습니다. 한 번 더 등록할까요?")) return;
+    }
+    // More of something held without a ticker, or a name the user said is not listed, needs no search.
+    if (isNewTrade && isWithoutTicker && !held && unlistedName !== assetForm.name) {
+      const results = await searchTickerCandidates();
+      if (!results) return;
+      if (results.length > 0) {
+        setFieldErrors({ name: "검색된 종목 중에서 골라 주세요. 찾는 종목이 없으면 목록 맨 아래의 \"목록에 없음\"을 눌러 주세요." });
+        return;
+      }
+      if (!window.confirm("검색된 종목이 없습니다. 이대로 저장하면 가격이 자동으로 바뀌지 않습니다. 저장할까요?")) return;
     }
 
     try {
@@ -681,6 +699,7 @@ export function App() {
         if (!saved) return;
       }
       setAssetForm(emptyAssetForm);
+      setUnlistedName(null);
       setEditingAssetId(null);
       setEditingAssetLotIds([]);
       setEditingTransactionId(null);
@@ -734,19 +753,22 @@ export function App() {
     }
   }
 
+  /** Null when the search failed. */
   async function searchTickerCandidates() {
     if (assetForm.name.trim().length < 2) {
       setTickerResults(null);
-      return;
+      return [];
     }
 
     try {
       setIsSearchingTickers(true);
       const result = await searchTickers(assetForm.name);
       setTickerResults(result.results);
+      return result.results;
     } catch (error) {
       setTickerResults(null);
       setStatus(error instanceof Error ? error.message : "티커를 검색하지 못했습니다.");
+      return null;
     } finally {
       setIsSearchingTickers(false);
     }
@@ -1180,6 +1202,16 @@ export function App() {
               <Button label="거래 등록" variant="primary" onClick={() => openNewTrade("buy")} icon={<Plus size={17} />} />
             </div>
 
+            {summary && (
+              <HoldingChart
+                summary={summary}
+                types={scopeTypes}
+                accountId={assetAccountFilter === "all" ? null : assetAccountFilter}
+                transactions={transactions}
+                showKrwForUsd={showKrwForUsd}
+              />
+            )}
+
             <Segmented label="자산 목록 종류" options={{ held: "보유 중", sold: "매도·실현손익" }} value={assetListView} onChange={setAssetListView} />
             <div className="assetToolbar">
               <TextInput
@@ -1290,6 +1322,12 @@ export function App() {
                     }}
                     onSearchTicker={() => void searchTickerCandidates()}
                     onSelectTicker={selectTicker}
+                    isUnlisted={unlistedName === assetForm.name}
+                    onUnlisted={() => {
+                      setUnlistedName(assetForm.name);
+                      setTickerResults(null);
+                      setFieldErrors({});
+                    }}
                     isAggregateAssetEdit={editingAssetLotIds.length > 1 && transactionMode === "buy"}
                     onSubmit={submitAsset}
                   />

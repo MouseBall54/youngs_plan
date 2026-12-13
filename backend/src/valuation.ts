@@ -8,7 +8,9 @@ import type {
   BreakdownItem,
   DayChange,
   FxRateHistory,
-  HistoryPoint
+  HistoryPoint,
+  HoldingHistories,
+  HoldingHistory
 } from "./types.js";
 
 export type HistoricalValuationData = {
@@ -273,6 +275,32 @@ export function buildProjectionHistory(
       byType: summary.byType
     };
   });
+}
+
+/** Value and cost of every stock and bond by day, lots of one stock in one account together. */
+export function buildHoldingHistories(assets: AssetWithAccount[], endDate: string, days: number, historicalData: HistoricalValuationData = {}): HoldingHistories {
+  const traded = assets.filter((asset) => asset.type === "stock" || asset.type === "dividend" || asset.type === "bond");
+  const dates = eachDate(endDate, days);
+  const holdings = new Map<string, HoldingHistory>();
+  const zeros = () => dates.map(() => 0);
+  dates.forEach((date, index) => {
+    for (const asset of valueAssetsForDate(traded, date, historicalData)) {
+      if (!isHeldOn(asset, date)) continue;
+      const ticker = asset.ticker?.trim().toUpperCase() || null;
+      const key = [asset.accountId, asset.currency, ticker ?? `${asset.type}:${asset.name}`].join(":");
+      const holding = holdings.get(key) ?? {
+        accountId: asset.accountId, type: asset.type, name: asset.name, ticker, currency: asset.currency,
+        valuesKrw: zeros(), costsKrw: zeros(), values: zeros(), costs: zeros()
+      };
+      const value = estimateBaseValue(asset);
+      holding.valuesKrw[index] += asset.valueKrw;
+      holding.costsKrw[index] += asset.costKrw;
+      holding.values[index] += value;
+      holding.costs[index] += asset.quantity !== null && asset.averageCost !== null ? asset.quantity * asset.averageCost : value;
+      holdings.set(key, holding);
+    }
+  });
+  return { dates, holdings: [...holdings.values()] };
 }
 
 function estimateBaseValue(asset: Pick<AssetWithAccount, "type" | "currentValue" | "quantity" | "averageCost">): number {
