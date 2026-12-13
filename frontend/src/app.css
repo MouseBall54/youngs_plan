@@ -2589,3 +2589,142 @@ button[aria-label="달력 열기"]::after {
   align-items: center;
   margin-top: 12px;
 }
+
+/* ---------- Issue calendar ---------- */
+
+.issueDays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 12px;
+  text-align: center;
+}
+
+.issueDays button {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-height: 54px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.issueDays button:disabled {
+  color: var(--color-text-secondary);
+  cursor: default;
+}
+
+.issueDays button[aria-current] {
+  border-color: var(--color-accent);
+  font-weight: 700;
+}
+
+.issueDays button[aria-pressed="true"] {
+  background: var(--color-accent-muted);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+  font-weight: 700;
+}
+
+.issueDays .traded,
+.issueList .traded > div > section {
+  background: color-mix(in srgb, var(--chart-4) 14%, white);
+}
+
+.issueDays .traded {
+  font-weight: 700;
+}
+
+.issueDays .traded small,
+.issueTrade em {
+  color: color-mix(in srgb, var(--chart-4) 75%, black);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.issueDays .traded small {
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.issueTrade {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 6px 12px 10px;
+  border-radius: 8px;
+}
+
+.issueTrade > b {
+  font-size: 16px;
+}
+
+.issueDays i {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  height: 6px;
+}
+
+.issueDays i span,
+.issueList li > span b {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.issueListHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.issueList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issueList li {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.issueList li > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: start;
+  font-size: 13px;
+}
+
+.issueList li > div {
+  display: grid;
+  gap: 2px;
+}
+
+.issueList p {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.issueCalendar summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+}
+
+.issueTrade .stockButton {
+  min-height: 44px;
+}

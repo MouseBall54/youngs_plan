@@ -375,8 +375,6 @@ export function TransactionList({
           const displayAmount = isDollar
             ? (isSigned ? formatSignedUsd : formatUsd)(amount)
             : (isSigned ? formatSignedKrw : formatKrw)(amountKrw);
-          // Dollars spent on a buy gain only won, so those stay in won.
-          const dollarGain = isDollar ? realizedGainDetailRows([transaction]).find((row) => !row.isCashExchange) : undefined;
           const assetName = transaction.assetName ?? (transaction.transactionType === "deposit" ? "현금" : "자산");
           const isZeroTrade = isZeroQuantityTrade(transaction);
           return (
@@ -389,25 +387,12 @@ export function TransactionList({
                   </strong>
                 </StockButton>
                 <span>
-                  {transaction.transactionDate} · {transaction.accountName}
-                  {transaction.quantity !== null ? ` · ${transaction.quantity.toLocaleString("ko-KR")}${transaction.assetType && isFixedType(transaction.assetType) ? "건" : "주"}` : ""}
-                  {transaction.quantity !== null && transaction.price !== null && ` × ${formatNativeAmount(transaction.price, transaction.currency)}`}
-                  {transaction.fee > 0 && ` · 수수료·세금 ${formatNativeAmount(transaction.fee, transaction.currency)}`}
+                  {transaction.transactionDate} · {transactionFacts(transaction)}
                 </span>
               </div>
               <div className="transactionAmount">
                 <b>{displayAmount}</b>
-                {dollarGain && (
-                  <>
-                    <small className={gainClass(dollarGain.gainNative)}>실현손익 {formatSignedUsd(dollarGain.gainNative)}</small>
-                    <small className={gainClass(dollarGain.exchangeGainKrw)}>환율 손익 {formatSignedKrw(dollarGain.exchangeGainKrw)}</small>
-                  </>
-                )}
-                {transaction.realizedGainKrw !== 0 && !dollarGain && (
-                  <small className={gainClass(transaction.realizedGainKrw)}>
-                    {gainLabel(transaction)} {formatSignedKrw(transaction.realizedGainKrw)}
-                  </small>
-                )}
+                <TransactionGain transaction={transaction} isDollar={isDollar} />
               </div>
               <div className="rowActions">
                 {transaction.transactionType !== "maturity" && transaction.transactionType !== "deposit" && (
@@ -427,6 +412,32 @@ export function TransactionList({
         )}
       </div>
     </>
+  );
+}
+
+/** "account · 10주 × price · fee" under a trade's name. */
+export function transactionFacts({ accountName, quantity, assetType, price, fee, currency }: AssetTransaction) {
+  const count = quantity === null ? "" : `${quantity.toLocaleString("ko-KR")}${assetType && isFixedType(assetType) ? "건" : "주"}`;
+  const each = quantity !== null && price !== null ? ` × ${formatNativeAmount(price, currency)}` : "";
+  return [accountName, count + each, fee > 0 && `수수료·세금 ${formatNativeAmount(fee, currency)}`].filter(Boolean).join(" · ");
+}
+
+export function TransactionGain({ transaction, isDollar }: { transaction: AssetTransaction; isDollar: boolean }) {
+  // Dollars spent on a buy gain only won, so those stay in won.
+  const dollarGain = isDollar ? realizedGainDetailRows([transaction]).find((row) => !row.isCashExchange) : undefined;
+  if (dollarGain) {
+    return (
+      <>
+        <small className={gainClass(dollarGain.gainNative)}>실현손익 {formatSignedUsd(dollarGain.gainNative)}</small>
+        <small className={gainClass(dollarGain.exchangeGainKrw)}>환율 손익 {formatSignedKrw(dollarGain.exchangeGainKrw)}</small>
+      </>
+    );
+  }
+  if (transaction.realizedGainKrw === 0) return null;
+  return (
+    <small className={gainClass(transaction.realizedGainKrw)}>
+      {gainLabel(transaction)} {formatSignedKrw(transaction.realizedGainKrw)}
+    </small>
   );
 }
 
