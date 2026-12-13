@@ -11,6 +11,7 @@ import {
   type MergeView,
   mergeViewLabels
 } from "./format";
+import { IssueCalendarPanel } from "./IssueCalendarPanel";
 import { StockButton } from "./StockChart";
 import { OverseasTaxPanel } from "./OverseasTaxPanel";
 import { PanelTitle, Segmented } from "./ui";
@@ -49,6 +50,7 @@ export function ComparisonDashboardView({
   return (
     <section className="insightDashboard">
       <YearReviewPanel summary={summary} />
+      <IssueCalendarPanel summary={summary} transactions={transactions} />
       <OverseasTaxPanel summary={summary} />
       <Segmented label="여러 계좌에 있는 종목" options={mergeViewLabels} value={mergeView} onChange={(value) => onMergeViewChange(value as MergeView)} />
       <section className="insightGrid">
