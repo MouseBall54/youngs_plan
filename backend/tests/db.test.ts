@@ -783,6 +783,51 @@ describe("history and price persistence", () => {
       expect(await transactionsOf("buy")).toHaveLength(0);
     });
 
+    it("does not ask again about a shortage that was already covered, only about what an edit adds", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const cash = await db.createAsset(assetInput(account.id, { name: "현금", currentValue: 100 }));
+      const buy = await db.createTransaction(buyInput(account.id));
+      const edit = (overrides: Parameters<typeof buyInput>[1]) => db.updateTransaction(buy.id, buyInput(account.id, { externalDeposit: false, ...overrides }));
+      const deposits = async () => (await transactionsOf("deposit")).map((item) => [item.transactionDate, item.amount]);
+
+      // Money that came in later is not taken for the old shortage.
+      await db.createCashFlow({ accountId: account.id, kind: "deposit", date: "2026-03-01", currency: "KRW", amount: 50, fxRateToKrw: 1 });
+      await edit({ transactionDate: "2026-02-02" });
+      expect(await cashValue(cash.id)).toBe(50);
+      expect(await deposits()).toEqual(expect.arrayContaining([["2026-02-02", 900], ["2026-03-01", 50]]));
+
+      await expect(edit({ transactionDate: "2026-02-02", quantity: 12 })).rejects.toMatchObject({ shortage: 150 });
+      expect(await cashValue(cash.id)).toBe(50);
+      await edit({ transactionDate: "2026-02-02", quantity: 12, externalDeposit: true });
+      expect(await cashValue(cash.id)).toBe(0);
+      expect(await deposits()).toEqual(expect.arrayContaining([["2026-02-02", 1050], ["2026-03-01", 50]]));
+
+      await db.deleteTransaction(buy.id);
+      expect(await cashValue(cash.id)).toBe(150);
+    });
+
+    it("leaves the shortage of a buy from before deposits were recorded as it is", async () => {
+      const account = await db.createAccount({ name: "Brokerage" });
+      const usd = { market: "us" as const, currency: "USD", purchaseFxRateToKrw: 1300, fxRateToKrw: 1300, externalDeposit: false };
+      const cash = await db.createAsset(assetInput(account.id, { name: "현금", market: "us", currency: "USD", currentValue: 100, purchaseFxRateToKrw: 1200, fxRateToKrw: 1200 }));
+      const buy = await db.createTransaction(buyInput(account.id, { ...usd, externalDeposit: true }));
+      await db.pool.query("DELETE FROM asset_transactions WHERE id = $1", [`deposit-${buy.id}`]);
+      await db.pool.query("UPDATE asset_transaction_cash_links SET amount = 100 WHERE transaction_id = $1", [buy.id]);
+      const linked = async () =>
+        (await db.pool.query(`SELECT amount::float AS amount FROM asset_transaction_cash_links WHERE transaction_id = $1`, [buy.id])).rows.map((row) => row.amount);
+
+      // Another day has another rate: only the 100 dollars really spent realize a gain.
+      const moved = await db.updateTransaction(buy.id, buyInput(account.id, { ...usd, transactionDate: "2026-02-02", purchaseFxRateToKrw: 1400 }));
+      expect(moved).toMatchObject({ transactionDate: "2026-02-02", realizedGainKrw: 20_000 });
+      expect(await linked()).toEqual([100]);
+      expect(await cashValue(cash.id)).toBe(0);
+      expect(await transactionsOf("deposit")).toHaveLength(0);
+
+      await expect(db.updateTransaction(buy.id, buyInput(account.id, { ...usd, quantity: 11 }))).rejects.toMatchObject({ shortage: 100, currency: "USD" });
+      await db.updateTransaction(buy.id, buyInput(account.id, { ...usd, quantity: 5 }));
+      expect(await linked()).toEqual([100]);
+    });
+
     it("does not charge cash when editing a buy that never used it", async () => {
       const account = await db.createAccount({ name: "Brokerage" });
       const asset = await db.createAsset(assetInput(account.id, { type: "stock", quantity: 1, averageCost: 100, currentValue: 100 }));

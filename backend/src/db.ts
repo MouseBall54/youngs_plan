@@ -678,7 +678,7 @@ async function syncBuyTransactionWithClient(
   const buy = buyResult.rows[0];
   if (!buy) return;
 
-  const wasPaidFromCash = await restoreBuyCashWithClient(client, buy.id);
+  const paid = await restoreBuyCashWithClient(client, buy.id);
   const amount = asset.quantity !== null && asset.averageCost !== null ? asset.quantity * asset.averageCost : buy.amount;
   const fee = options.fee ?? buy.fee;
   const updated = await client.query<AssetTransaction>(
@@ -707,7 +707,11 @@ async function syncBuyTransactionWithClient(
     ]
   );
   // Buys entered before cash tracking never touched the balance, so leave cash alone for them.
-  if (options.creditCash ?? wasPaidFromCash) await deductAccountCashForBuyWithClient(client, updated.rows[0], asset, options);
+  if (options.creditCash ?? paid !== null) {
+    const isSameCash = before.accountId === asset.accountId && before.currency === asset.currency;
+    const covered = paid && isSameCash ? coveredShortage(paid, (buy.amount ?? 0) + buy.fee, (amount ?? 0) + fee) : undefined;
+    await deductAccountCashForBuyWithClient(client, updated.rows[0], asset, options, covered);
+  }
 }
 
 
@@ -2131,12 +2135,23 @@ function buyDepositId(buyId: string): string {
   return `deposit-${buyId}`;
 }
 
+const shortageDepositNotes = "부족한 현금을 외부 입금으로 기록";
+
+/** How a buy was short of cash: covered by a deposit, or, before deposits were recorded, left out of the ledger. */
+type CoveredShortage = { deposit: number; unrecorded: number };
+
+/** The part of a buy's earlier shortage that still applies at its new cost, so an edit only asks about what it adds. */
+function coveredShortage(paid: { cash: number; deposit: number }, oldCost: number, newCost: number): CoveredShortage {
+  const within = (value: number, max: number) => (value < cashEpsilon ? 0 : Math.min(value, Math.max(0, max)));
+  const unrecorded = within(newCost - paid.cash - paid.deposit, oldCost - paid.cash - paid.deposit);
+  return { unrecorded, deposit: within(newCost - unrecorded - paid.cash, paid.deposit) };
+}
+
 /** Trades may leave a balance below zero; either cover it with an external deposit or refuse the whole change. */
 async function settleCashWithClient(
   client: pg.PoolClient,
   date: string,
-  options: CashOptions,
-  buy?: AssetTransaction
+  options: CashOptions
 ): Promise<void> {
   const result = await client.query<AssetWithAccount>(
     `SELECT ${assetColumns}
@@ -2148,13 +2163,8 @@ async function settleCashWithClient(
     const shortage = -(cashAsset.currentValue ?? 0);
     if (!options.externalDeposit) throw new CashShortageError(shortage, cashAsset.currency);
 
-    const fxRateToKrw = buy?.fxRateToKrw ?? cashAsset.fxRateToKrw;
-    await changeCashWithClient(client, cashAsset.id, shortage, date, fxRateToKrw);
-    await recordCashAdjustmentWithClient(client, cashAsset, shortage, date, {
-      id: buy && buyDepositId(buy.id),
-      notes: "부족한 현금을 외부 입금으로 기록",
-      fxRateToKrw
-    });
+    await changeCashWithClient(client, cashAsset.id, shortage, date, cashAsset.fxRateToKrw);
+    await recordCashAdjustmentWithClient(client, cashAsset, shortage, date, { notes: shortageDepositNotes });
   }
 }
 
@@ -2186,10 +2196,11 @@ async function deductAccountCashForBuyWithClient(
   client: pg.PoolClient,
   transaction: AssetTransaction,
   asset: AssetWithAccount,
-  options: CashOptions
+  options: CashOptions,
+  covered: CoveredShortage = { deposit: 0, unrecorded: 0 }
 ): Promise<number> {
-  let remaining = (transaction.amount ?? 0) + transaction.fee;
-  if (remaining <= 0) return transaction.realizedGainKrw;
+  let remaining = (transaction.amount ?? 0) + transaction.fee - covered.unrecorded - covered.deposit;
+  if (remaining <= 0 && covered.deposit === 0) return transaction.realizedGainKrw;
   const cashMarket = cashMarketForCurrency(asset.market, transaction.currency);
 
   const cashAssets = (await listSpendableCash(client, asset.accountId, transaction.currency, cashMarket, transaction.transactionDate)).filter(
@@ -2207,19 +2218,26 @@ async function deductAccountCashForBuyWithClient(
     remaining -= deduction;
   }
 
-  if (remaining >= cashEpsilon) {
+  if (remaining >= cashEpsilon && !options.externalDeposit) throw new CashShortageError(remaining, transaction.currency);
+  const deposit = covered.deposit + (remaining >= cashEpsilon ? remaining : 0);
+  if (deposit > 0) {
+    // Comes in and goes out at once, so the balance stays as it is.
     const cashAsset = await addAccountCashWithClient(
       client,
       asset.accountId,
       cashMarket,
       transaction.currency,
-      -remaining,
+      0,
       transaction.fxRateToKrw,
       transaction.transactionDate,
       "외부 입금"
     );
-    await insertCashLink(client, transaction.id, cashAsset.id, remaining);
-    await settleCashWithClient(client, transaction.transactionDate, options, transaction);
+    await insertCashLink(client, transaction.id, cashAsset.id, deposit);
+    await recordCashAdjustmentWithClient(client, cashAsset, deposit, transaction.transactionDate, {
+      id: buyDepositId(transaction.id),
+      notes: shortageDepositNotes,
+      fxRateToKrw: transaction.fxRateToKrw
+    });
   }
 
   const realizedGainKrw = Math.round(exchangeGainKrw - transaction.fee * transaction.fxRateToKrw) || 0;
@@ -2229,10 +2247,10 @@ async function deductAccountCashForBuyWithClient(
   return realizedGainKrw;
 }
 
-/** Undo what a buy took from cash, at the rate that cash was originally bought for. Returns whether it used cash at all. */
-async function restoreBuyCashWithClient(client: pg.PoolClient, buyId: string): Promise<boolean> {
+/** Undo what a buy took from cash, at the rate that cash was originally bought for. Returns what came from cash and from its own deposit, or null if it never used cash. */
+async function restoreBuyCashWithClient(client: pg.PoolClient, buyId: string): Promise<{ cash: number; deposit: number } | null> {
   const links = await listCashLinks(client, buyId);
-  if (links.length === 0) return false;
+  if (links.length === 0) return null;
 
   const buyResult = await client.query<{ date: string; fxRateToKrw: number; exchangeGainKrw: number }>(
     `SELECT transaction_date::text AS "date", fx_rate_to_krw::float AS "fxRateToKrw",
@@ -2251,7 +2269,7 @@ async function restoreBuyCashWithClient(client: pg.PoolClient, buyId: string): P
   for (const link of restored) {
     await changeCashWithClient(client, link.assetId, link.amount, buy.date, originalFxRate);
   }
-  return true;
+  return { cash: total, deposit: links.reduce((sum, link) => sum + link.amount, 0) - total };
 }
 
 async function listCashLinks(client: pg.PoolClient, transactionId: string): Promise<Array<{ assetId: string; amount: number }>> {
