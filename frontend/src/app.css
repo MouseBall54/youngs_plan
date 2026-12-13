@@ -568,19 +568,19 @@ small.negative {
   font-size: var(--font-size-sm);
 }
 
-/* The button covers its whole card, so the card opens wherever it is pressed. */
-.cardHeader > button::after {
+/* The button covers its whole card, so the card opens wherever it is pressed. Not the trend card: its rows have their own action. */
+.overviewCard:not(.overviewTrend) > .cardHeader > button::after {
   position: absolute;
   inset: 0;
   border-radius: var(--radius-container);
   content: "";
 }
 
-.cardHeader > button:focus-visible {
+.overviewCard:not(.overviewTrend) > .cardHeader > button:focus-visible {
   outline: none;
 }
 
-.cardHeader > button:focus-visible::after {
+.overviewCard:not(.overviewTrend) > .cardHeader > button:focus-visible::after {
   outline: 2px solid var(--color-accent);
 }
 
@@ -643,6 +643,69 @@ small.negative {
   height: 10px;
   margin-right: 6px;
   border-radius: 3px;
+}
+
+.trendFigures .costDash {
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed var(--color-text-secondary);
+  border-radius: 0;
+  vertical-align: middle;
+}
+
+.overviewTrend > .cardHeader > button,
+.typeDetailButton {
+  min-height: 44px;
+}
+
+.typeList {
+  display: grid;
+  margin-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.typeList > small {
+  padding: 8px;
+  text-align: right;
+}
+
+.typeList > button {
+  display: grid;
+  min-height: 44px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(84px, auto);
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius-container);
+  font-size: var(--font-size-sm);
+  text-align: left;
+}
+
+.typeList > button[aria-pressed="true"] {
+  background: var(--color-accent-muted);
+  font-weight: var(--font-weight-bold);
+}
+
+.typeList > button > :not(:first-child) {
+  text-align: right;
+}
+
+.typeList i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+
+.typeDetailButton {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  color: var(--color-accent);
+  font-size: var(--font-size-sm);
 }
 
 .monthPicker {
@@ -1228,9 +1291,11 @@ small.negative {
   stroke: var(--color-text-secondary);
 }
 
-.trendBand {
-  stroke: var(--color-background-surface);
-  stroke-width: 0.5;
+.costLine {
+  fill: none;
+  stroke: var(--color-text-secondary);
+  stroke-dasharray: 4 3;
+  stroke-width: 1.2;
 }
 
 .trendCursor {
@@ -1928,6 +1993,10 @@ button[aria-label="달력 열기"]::after {
 
   .sectionControls {
     flex-basis: 100%;
+  }
+
+  .trendFigures {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* Nine periods do not fit on one line. */

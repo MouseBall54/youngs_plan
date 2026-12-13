@@ -1,4 +1,4 @@
-import { memo, type PointerEvent, type ReactNode, useMemo, useRef, useState } from "react";
+import { memo, type PointerEvent, type ReactNode, useMemo, useRef } from "react";
 import { signedChartTicks, timelineChartYAxisTicks } from "./chartScale";
 import type { HistoryChange } from "./insights";
 import type { AssetType, HistoryPoint } from "./types";
@@ -111,44 +111,45 @@ const yScale = (ticks: number[]) => {
   return (value: number) => height - bottom - ((value - min) / span) * (height - top - bottom);
 };
 
-/** Total assets by day: one line, or a band for each asset type. Picking a day shows its amounts below. */
-export const TrendChart = memo(function TrendChart({ points, isByType, isUpdating }: { points: HistoryPoint[]; isByType: boolean; isUpdating: boolean }) {
-  const [pickedIndex, setPickedIndex] = useState<number | null>(null);
+/** Value by day. For one asset type its cost is drawn too, so money put in can be told from gains. Picking a day shows its amounts below. */
+export const TrendChart = memo(function TrendChart({
+  points,
+  type,
+  pickedDate,
+  isUpdating,
+  onPickDate
+}: {
+  points: HistoryPoint[];
+  /** Null for a total of several types. */
+  type: AssetType | null;
+  pickedDate: string | null;
+  isUpdating: boolean;
+  onPickDate: (date: string | null) => void;
+}) {
   const drawing = useMemo(() => {
-    const types = (Object.keys(typeColors) as AssetType[]).filter((type) => points.some((point) => point.byType[type]));
-    const totals = points.map((point) => point.totalValueKrw);
-    const ticks = isByType ? signedChartTicks(totals) : timelineChartYAxisTicks(totals);
+    const values = points.map((point) => point.totalValueKrw);
+    const costs = type ? points.map((point) => point.totalCostKrw) : [];
+    const ticks = timelineChartYAxisTicks([...values, ...costs]);
     const toY = yScale(ticks);
     const toX = (index: number) => left + (points.length > 1 ? (index / (points.length - 1)) * plotWidth : plotWidth / 2);
-    const coordinates = (values: number[]) => values.map((value, index) => `${toX(index).toFixed(1)},${toY(value).toFixed(1)}`);
-    let floor = points.map(() => 0);
-    const bands = isByType
-      ? types.map((type) => {
-          const ceiling = points.map((point, index) => floor[index] + (point.byType[type] ?? 0));
-          const band = { type, points: [...coordinates(ceiling), ...coordinates(floor).reverse()].join(" ") };
-          floor = ceiling;
-          return band;
-        })
-      : [];
-    return { types, ticks, toX, toY, bands, line: coordinates(totals).join(" ") };
-  }, [points, isByType]);
+    const line = (amounts: number[]) => amounts.map((amount, index) => `${toX(index).toFixed(1)},${toY(amount).toFixed(1)}`).join(" ");
+    return { ticks, toX, toY, valueLine: line(values), costLine: line(costs) };
+  }, [points, type]);
 
   if (points.length === 0) return <ChartEmpty isUpdating={isUpdating} />;
 
-  const { types, ticks, toX, toY, bands, line } = drawing;
-  const activeIndex = Math.min(pickedIndex ?? points.length - 1, points.length - 1);
+  const { ticks, toX, toY, valueLine, costLine } = drawing;
+  const pickedIndex = points.findIndex((point) => point.date === pickedDate);
+  const activeIndex = pickedIndex < 0 ? points.length - 1 : pickedIndex;
   const active = points[activeIndex];
-  const figures = isByType
-    ? types.map((type) => ({ label: assetLabels[type], value: active.byType[type] ?? 0, color: typeColors[type] }))
-    : [
-        { label: "누적 손익", value: active.totalIncomeKrw, signed: true },
-        { label: "현금화 가능", value: active.liquidValueKrw }
-      ];
+  // Not gainKrw, which also counts what was already sold and paid out.
+  const unrealizedKrw = active.totalValueKrw - active.totalCostKrw;
+  const stroke = type ? { stroke: typeColors[type] } : undefined;
 
   return (
     <>
       <ChartFrame
-        label={isByType ? "자산별 추이 그래프" : "총자산 추이 그래프"}
+        label={`${type ? assetLabels[type] : "총액"} 추이 그래프`}
         ticks={ticks}
         toY={toY}
         dates={points}
@@ -156,29 +157,44 @@ export const TrendChart = memo(function TrendChart({ points, isByType, isUpdatin
         indexAt={(x) => Math.round(((x - left) / plotWidth) * (points.length - 1))}
         followsPointer
         isUpdating={isUpdating}
-        onPick={setPickedIndex}
+        onPick={(index) => onPickDate(index === null ? null : points[index].date)}
       >
-        {bands.map((band) => (
-          <polygon className="trendBand" key={band.type} points={band.points} fill={typeColors[band.type]} />
-        ))}
-        {!isByType && <polyline className="totalLine" points={line} />}
-        {pickedIndex !== null && <line className="trendCursor" x1={toX(activeIndex)} x2={toX(activeIndex)} y1={top} y2={height - bottom} />}
-        {(pickedIndex !== null || !isByType) && <circle className="activeTotalPoint" cx={toX(activeIndex)} cy={toY(active.totalValueKrw)} r="3.5" />}
+        {type && <polyline className="costLine" points={costLine} />}
+        <polyline className="totalLine" points={valueLine} style={stroke} />
+        {pickedIndex >= 0 && <line className="trendCursor" x1={toX(activeIndex)} x2={toX(activeIndex)} y1={top} y2={height - bottom} />}
+        <circle className="activeTotalPoint" cx={toX(activeIndex)} cy={toY(active.totalValueKrw)} r="3.5" style={stroke} />
       </ChartFrame>
       <dl className="trendFigures">
         <div className="trendTotal">
           <dt>{formatDisplayDate(active.date)}</dt>
-          {pickedIndex !== null && <dd>{formatKrw(active.totalValueKrw)}</dd>}
+          <dd>{formatKrw(active.totalValueKrw)}</dd>
         </div>
-        {figures.map((figure) => (
-          <div key={figure.label}>
-            <dt>
-              {"color" in figure && <i style={{ background: figure.color }} />}
-              {figure.label}
-            </dt>
-            <dd className={"signed" in figure ? gainClass(figure.value) : undefined}>{"signed" in figure ? formatSignedKrw(figure.value) : formatKrw(figure.value)}</dd>
-          </div>
-        ))}
+        {type ? (
+          <>
+            <div>
+              <dt>
+                <i className="costDash" />
+                원금
+              </dt>
+              <dd>{formatKrw(active.totalCostKrw)}</dd>
+            </div>
+            <div>
+              <dt>평가 손익</dt>
+              <dd className={gainClass(unrealizedKrw)}>{formatSignedKrw(unrealizedKrw)}</dd>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <dt>누적 손익</dt>
+              <dd className={gainClass(active.totalIncomeKrw)}>{formatSignedKrw(active.totalIncomeKrw)}</dd>
+            </div>
+            <div>
+              <dt>현금화 가능</dt>
+              <dd>{formatKrw(active.liquidValueKrw)}</dd>
+            </div>
+          </>
+        )}
       </dl>
     </>
   );
@@ -235,7 +251,7 @@ export const MonthChart = memo(function MonthChart({
       <div className="chartLegend">
         <span>
           <i className="flowDot" />
-          입출금
+          넣고 뺀 돈
         </span>
         <span>
           <i className="gainDot" />

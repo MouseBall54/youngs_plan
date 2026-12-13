@@ -3,7 +3,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { AccountBreakdownList, AllocationAnalysis, CurrencyComposition, CurrencyHoldings } from "./Allocation";
-import { fetchSummary } from "./api";
+import { fetchScope, fetchSummary } from "./api";
 import { formatNativeAmount } from "./assetRows";
 import { CurrencyAmount } from "./CurrencyAmount";
 import { addAmounts, assetAmounts, breakdownAmounts, buildOverviewCurrencyBreakdown } from "./currencySummary";
@@ -30,6 +30,7 @@ import {
 } from "./format";
 import {
   changeByAsset,
+  heldTypes,
   type HistoryChange,
   historyChange,
   investmentReturnRate,
@@ -48,7 +49,7 @@ import { historyPointsForRange, MonthChart, TrendChart } from "./TimelineChart";
 import type { Account, AssetTransaction, AssetType, AssetValuation, HistoryPoint, SimulationIncome, Summary } from "./types";
 import { Segmented } from "./ui";
 
-export type TrendMode = "type" | "total" | "month";
+export type TrendMode = "day" | "month";
 type Area = "day" | "trend" | "change" | "mix" | "liquid" | "income";
 type MixView = "type" | "account" | "currency";
 
@@ -60,7 +61,7 @@ const areaTitles: Record<Area, string> = {
   liquid: "현금화 가능",
   income: "누적 손익"
 };
-const trendModes: Record<TrendMode, string> = { type: "자산별", total: "합계", month: "월별 변화" };
+const trendModes: Record<TrendMode, string> = { day: "추이", month: "월별 변화" };
 const mixViews: Record<MixView, string> = { type: "종류", account: "계좌", currency: "통화" };
 const incomeViews = { "total-income": "구성", unrealized: "평가", realized: "실현", dividend: "배당", "total-cost": "원금" };
 const liquidViews = { schedule: "일정", liquid: "가능", locked: "제한" };
@@ -81,7 +82,7 @@ export function OverviewView({
   currencyView,
   range,
   onRangeChange,
-  mode: pickedMode,
+  mode,
   onModeChange,
   isUpdating
 }: {
@@ -107,18 +108,30 @@ export function OverviewView({
   const [liquidView, setLiquidView] = useState("schedule");
   const [pickedMonth, setPickedMonth] = useState<string | null>(null);
 
+  const [pickedType, setPickedType] = useState<AssetType | null>(null);
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
+  const [loadedType, setLoadedType] = useState<{ type: AssetType; of: Summary; summary: Summary; history: HistoryPoint[] } | null>(null);
+  const [typeError, setTypeError] = useState("");
+
   const { assets, date } = summary;
   const isNative = currencyView === "native";
   const pastPoints = useMemo(() => history.filter((point) => point.date <= date), [history, date]);
-  const points = useMemo(() => historyPointsForRange(pastPoints, date, range), [pastPoints, date, range]);
+
+  // The trend and its causes follow the picked type; the list under the chart and the other cards keep showing everything.
+  // Until a new pick has loaded, the figures before it stay, under their own title.
+  const typeView = pickedType && loadedType?.of === summary ? loadedType : null;
+  const focus = typeView?.summary ?? summary;
+  const focusTitle = typeView ? assetLabels[typeView.type] : title;
+  const focusTypes = useMemo(() => (typeView ? [typeView.type] : scopeTypes), [typeView, scopeTypes]);
+  const focusPoints = useMemo(() => (typeView ? typeView.history.filter((point) => point.date <= date) : pastPoints), [typeView, pastPoints, date]);
+  const focusTransactions = useMemo(() => (typeView ? transactions.filter((item) => item.assetType === typeView.type) : transactions), [typeView, transactions]);
+
+  const points = useMemo(() => historyPointsForRange(focusPoints, date, range), [focusPoints, date, range]);
   const monthRange = range in monthsInRange ? range : "3m";
-  const months = useMemo(() => monthlyChanges(pastPoints).slice(-monthsInRange[monthRange]), [pastPoints, monthRange]);
+  const months = useMemo(() => monthlyChanges(focusPoints).slice(-monthsInRange[monthRange]), [focusPoints, monthRange]);
   const details = useMemo(() => buildSummaryMetricDetails(summary, transactions, date), [summary, transactions, date]);
   const breakdown = useMemo(() => buildOverviewCurrencyBreakdown(assets, summary.totalValueKrw, summary.totalCostKrw), [summary]);
 
-  // One asset type has nothing to tell apart: its total line shows more.
-  const hasTypes = summary.byTypeDetails.filter((item) => item.valueKrw > 0).length > 1;
-  const mode = pickedMode === "type" && !hasTypes ? "total" : pickedMode;
   const isMonthly = mode === "month";
   const foundMonth = months.findIndex((month) => month.now.date.startsWith(pickedMonth ?? "-"));
   const monthIndex = foundMonth < 0 ? months.length - 1 : foundMonth;
@@ -126,7 +139,35 @@ export function OverviewView({
   const pickMonth = (index: number) => setPickedMonth(months[index].now.date.slice(0, 7));
   const change = isMonthly ? month : points.length > 0 ? historyChange(points[0], points[points.length - 1]) : undefined;
 
-  const dayChange = summary.dayChange ?? null;
+  const listBase = change && pastPoints.find((point) => point.date === change.base.date);
+  const listNow = change && (pastPoints.find((point) => !isMonthly && point.date === pickedDate && point.date >= change.base.date) ?? pastPoints.find((point) => point.date === change.now.date));
+  const periodStart = isMonthly ? months[0]?.base.date : points[0]?.date;
+  const types = useMemo(() => (periodStart ? heldTypes(pastPoints.filter((point) => point.date >= periodStart)) : []), [pastPoints, periodStart]);
+  const shownType = typeView?.type ?? (types.length === 1 ? types[0] : null);
+  const isTypeLoading = pickedType !== null && typeView?.type !== pickedType;
+
+  useEffect(() => {
+    if (!pickedType) return;
+    let isCurrent = true;
+    setTypeError("");
+    fetchScope(date, [pickedType])
+      .then((view) => isCurrent && setLoadedType({ type: pickedType, of: summary, ...view }))
+      .catch((reason) => {
+        if (!isCurrent) return;
+        setPickedType(null);
+        setTypeError(reason instanceof Error ? reason.message : "분류별 추이를 불러오지 못했습니다.");
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [summary, date, pickedType]);
+
+  // A type no longer listed, after another scope, date or period was picked, could not be unpicked.
+  useEffect(() => {
+    if (pickedType && types.length > 0 && !types.includes(pickedType)) setPickedType(null);
+  }, [types, pickedType]);
+
+  const dayChange = focus.dayChange ?? null;
   const dayChangeKrw = dayChange ? dayChange.priceKrw + dayChange.fxKrw : null;
   const failedPrices = [...new Set(assets.filter((asset) => asset.lastPriceError).map((asset) => asset.name))];
   const steps = liquiditySteps(assets, date);
@@ -142,10 +183,10 @@ export function OverviewView({
   return (
     <div className="overview">
       <section className="panel overviewCard overviewTrend">
-        <CardHeader title={title} onOpen={() => open("trend")} />
+        <CardHeader title={focusTitle} openLabel="월별 목록" onOpen={isMonthly ? () => open("trend") : undefined} />
         <div className="heroAssetTotal">
-          <strong>{formatKrw(summary.totalValueKrw)}</strong>
-          {isNative && <CurrencyAmount amounts={breakdownAmounts(breakdown, "value")} />}
+          <strong>{formatKrw(focus.totalValueKrw)}</strong>
+          {isNative && <CurrencyAmount amounts={typeView ? assetAmounts(focus.assets, "value") : breakdownAmounts(breakdown, "value")} />}
         </div>
         {failedPrices.length > 0 && (
           <small className="priceWarning">
@@ -161,7 +202,7 @@ export function OverviewView({
           </button>
         )}
         <div className="trendControls">
-          <Segmented label="추이 보기 방식" options={hasTypes ? trendModes : { total: trendModes.total, month: trendModes.month }} value={mode} onChange={(value) => onModeChange(value as TrendMode)} />
+          <Segmented label="추이 보기 방식" options={trendModes} value={mode} onChange={(value) => onModeChange(value as TrendMode)} />
         </div>
         {isMonthly ? (
           <>
@@ -175,18 +216,26 @@ export function OverviewView({
                 <IconButton label="다음 달" icon={<ChevronRight size={18} />} variant="ghost" isDisabled={monthIndex === months.length - 1} onClick={() => pickMonth(monthIndex + 1)} />
               </div>
             )}
-            <MonthChart months={months} activeIndex={monthIndex} isUpdating={isUpdating} onPick={pickMonth} />
+            <MonthChart months={months} activeIndex={monthIndex} isUpdating={isUpdating || isTypeLoading} onPick={pickMonth} />
           </>
         ) : (
-          <TrendChart key={`${range}:${mode}`} points={points} isByType={mode === "type"} isUpdating={isUpdating} />
+          <TrendChart points={points} type={shownType} pickedDate={pickedDate} isUpdating={isUpdating || isTypeLoading} onPickDate={setPickedDate} />
         )}
         <div className="trendControls trendRanges">
           <Segmented label="추이 기간" options={isMonthly ? monthRangeLabels : rangeLabels} value={isMonthly ? monthRange : range} onChange={onRangeChange} />
         </div>
+        {typeError && <span className="emptyText" role="alert">{typeError}</span>}
+        {types.length > 1 && listBase && listNow && <TypeList title={title} base={listBase} now={listNow} types={types} picked={pickedType} onPick={setPickedType} />}
+        {typeView && change && (
+          <button type="button" className="typeDetailButton" aria-haspopup="dialog" onClick={() => open("change")}>
+            {focusTitle} 상세
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        )}
       </section>
 
       <section className="panel overviewCard">
-        <CardHeader title="변동 요인" detail={change && changePeriod(change)} onOpen={change && (() => open("change"))} />
+        <CardHeader title={typeView ? `${focusTitle} 변동 요인` : "변동 요인"} detail={change && changePeriod(change)} onOpen={change && (() => open("change"))} />
         {change ? <ChangeCauses change={change} /> : <span className="emptyText">비교할 기록이 없습니다.</span>}
       </section>
 
@@ -250,7 +299,7 @@ export function OverviewView({
       </section>
 
       <Dialog isOpen={isOpen} onOpenChange={setIsOpen} width={720} maxHeight="92dvh" padding={4} purpose="info">
-        <DialogHeader title={areaTitles[area]} subtitle={`${title} · ${formatDisplayDate(date)} 기준`} onOpenChange={setIsOpen} />
+        <DialogHeader title={areaTitles[area]} subtitle={`${area === "day" || area === "trend" || area === "change" ? focusTitle : title} · ${formatDisplayDate(date)} 기준`} onOpenChange={setIsOpen} />
         {isOpen && (
           <div className="dialogBody overviewDetail">
             {area === "day" && dayChange && (
@@ -262,7 +311,7 @@ export function OverviewView({
                   ]}
                 />
                 <h3>종목별 변동</h3>
-                {mergedMovers(dayChange.movers, assets).map((mover) => (
+                {mergedMovers(dayChange.movers, focus.assets).map((mover) => (
                   <GainRow key={mover.key} name={mover.name} tickers={mover.tickers} gainKrw={mover.changeKrw}>
                     {isNative && mover.changeUsd !== null ? formatSignedUsd(mover.changeUsd) : formatSignedKrw(mover.changeKrw)}
                     <em className={gainClass(mover.changeKrw)}>{formatSignedPercent(mover.rate)}</em>
@@ -272,7 +321,7 @@ export function OverviewView({
             )}
             {area === "trend" && <MonthList months={months} />}
             {area === "change" && change && (
-              <ChangeDetail change={change} summary={summary} transactions={transactions} types={scopeTypes} />
+              <ChangeDetail change={change} summary={focus} transactions={focusTransactions} types={focusTypes} />
             )}
             {area === "mix" && (
               <>
@@ -305,18 +354,58 @@ export function OverviewView({
   );
 }
 
-/** The whole card is pressed through this button; controls inside the card stay above it. */
-function CardHeader({ title, detail, onOpen }: { title: string; detail?: string; onOpen?: () => void }) {
+/** Except in the trend card, the whole card is pressed through this button; controls inside the card stay above it. */
+function CardHeader({ title, detail, openLabel = "상세", onOpen }: { title: string; detail?: string; openLabel?: string; onOpen?: () => void }) {
   return (
     <div className="cardHeader">
       <h2>{title}</h2>
       {detail && <small>{detail}</small>}
       {onOpen && (
-        <button type="button" aria-label={`${title} 상세`} aria-haspopup="dialog" onClick={onOpen}>
-          상세
+        <button type="button" aria-label={`${title} ${openLabel}`} aria-haspopup="dialog" onClick={onOpen}>
+          {openLabel}
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       )}
+    </div>
+  );
+}
+
+/** Each type on the shown day and its change since the start of the period. Pressing one turns the chart above to it; again turns it back. */
+function TypeList({
+  title,
+  base,
+  now,
+  types,
+  picked,
+  onPick
+}: {
+  title: string;
+  base: HistoryPoint;
+  now: HistoryPoint;
+  types: AssetType[];
+  picked: AssetType | null;
+  onPick: (type: AssetType | null) => void;
+}) {
+  const rows = [
+    { type: null, label: `${title} 전체`, nowKrw: now.totalValueKrw, baseKrw: base.totalValueKrw },
+    ...types.map((type) => ({ type, label: assetLabels[type], nowKrw: now.byType[type] ?? 0, baseKrw: base.byType[type] ?? 0 }))
+  ];
+  return (
+    <div className="typeList" role="group" aria-label="그래프로 볼 분류">
+      <small>
+        {formatDisplayDate(base.date)} ~ {formatDisplayDate(now.date)} 증감
+      </small>
+      {rows.map((row) => (
+        <button type="button" key={row.label} aria-pressed={row.type === picked} onClick={() => onPick(row.type === picked ? null : row.type)}>
+          <span>
+            {row.type && <i style={{ background: typeColors[row.type] }} />}
+            {row.label}
+          </span>
+          <span>{compactKrw(row.nowKrw)}</span>
+          {/* Not colored as a gain: money also moves between types. */}
+          <span>{compactSignedKrw(row.nowKrw - row.baseKrw)}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -327,7 +416,7 @@ const namesText = (names: string[]) => (names.length > 1 ? `${names[0]} 외 ${na
 
 function ChangeCauses({ change }: { change: HistoryChange }) {
   const causes = [
-    { label: "입출금", amountKrw: change.flowKrw, isFlow: true },
+    { label: "넣고 뺀 돈", amountKrw: change.flowKrw, isFlow: true },
     { label: "가격·배당", amountKrw: change.priceKrw },
     { label: "환율", amountKrw: change.fxKrw }
   ];
@@ -429,20 +518,18 @@ function GainRow({ name, tickers, gainKrw, children }: { name: string; tickers: 
 /** How much each asset type grew or shrank: an amount, not a gain, as money also moves between types. */
 function TypeChanges({ change }: { change: HistoryChange }) {
   const { base, now } = change;
-  return (Object.keys(typeColors) as AssetType[])
-    .filter((type) => base.byType[type] || now.byType[type])
-    .map((type) => (
-      <div key={type}>
-        <dt>
-          <i style={{ background: typeColors[type] }} />
-          {assetLabels[type]}
-        </dt>
-        <dd>
-          {formatKrw(now.byType[type] ?? 0)}
-          <small>{formatSignedKrw((now.byType[type] ?? 0) - (base.byType[type] ?? 0))}</small>
-        </dd>
-      </div>
-    ));
+  return heldTypes([base, now]).map((type) => (
+    <div key={type}>
+      <dt>
+        <i style={{ background: typeColors[type] }} />
+        {assetLabels[type]}
+      </dt>
+      <dd>
+        {formatKrw(now.byType[type] ?? 0)}
+        <small>{formatSignedKrw((now.byType[type] ?? 0) - (base.byType[type] ?? 0))}</small>
+      </dd>
+    </div>
+  ));
 }
 
 function MonthList({ months }: { months: HistoryChange[] }) {
@@ -469,7 +556,7 @@ function MonthList({ months }: { months: HistoryChange[] }) {
           />
           <dl className="figureRows">
             <div>
-              <dt>입출금</dt>
+              <dt>넣고 뺀 돈</dt>
               <dd>{formatSignedKrw(month.flowKrw)}</dd>
             </div>
             <TypeChanges change={month} />
@@ -520,10 +607,14 @@ function ChangeDetail({ change, summary, transactions, types }: { change: Histor
         </GainRow>
       ))}
 
-      <h3>자산별 금액 변화</h3>
-      <dl className="figureRows">
-        <TypeChanges change={change} />
-      </dl>
+      {types?.length !== 1 && (
+        <>
+          <h3>자산별 금액 변화</h3>
+          <dl className="figureRows">
+            <TypeChanges change={change} />
+          </dl>
+        </>
+      )}
 
       <h3>거래 내역 {trades.length.toLocaleString("ko-KR")}건</h3>
       {trades.map((item) => (

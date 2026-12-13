@@ -77,7 +77,7 @@ Do not use the existing `MacroX` database as the default for this app. Any old `
 
 Use the bottom tabs:
 
-- `요약` - total and its trend by asset type or month, causes of change, allocation, cash availability, and gains; each opens its details.
+- `요약` - total and its trend by day or month, for everything or one asset type picked in the list below it, causes of change, allocation, cash availability, and gains; each opens its details.
 - `자산` - create, edit, or delete assets.
 - `계좌` - create, edit, or delete accounts. Deleting an account also deletes connected assets.
 

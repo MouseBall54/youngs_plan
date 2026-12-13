@@ -8,7 +8,7 @@ import type {
   PerformanceRow,
   TransactionFlowSummary
 } from "./InsightsView";
-import { isInternalCashMove, isZeroQuantityTrade, compactKrw, compactSignedKrw, nativeTransactionAmount } from "./format";
+import { isInternalCashMove, isZeroQuantityTrade, compactKrw, compactSignedKrw, nativeTransactionAmount, typeColors } from "./format";
 import { assetDetailItems, assetTickers, companyRows, normalizeAssetName, roundNumber } from "./assetRows";
 import { addMonths, simulationAssetAvailability, simulationMaturity } from "./simulation";
 
@@ -83,6 +83,11 @@ export function historyChange(base: HistoryPoint, now: HistoryPoint) {
 }
 
 export type HistoryChange = ReturnType<typeof historyChange>;
+
+/** Asset types held on any of these days, in the order they are always listed. */
+export function heldTypes(points: HistoryPoint[]) {
+  return (Object.keys(typeColors) as AssetType[]).filter((type) => points.some((point) => point.byType[type]));
+}
 
 /** The change of each calendar month, oldest first, counted from the last day of the month before. */
 export function monthlyChanges(points: HistoryPoint[]): HistoryChange[] {

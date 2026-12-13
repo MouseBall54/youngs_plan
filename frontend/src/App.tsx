@@ -137,7 +137,7 @@ export function App() {
   const [transactions, setTransactions] = useState<AssetTransaction[]>(() => initialDashboard?.transactions ?? []);
   const [targetDate, setTargetDate] = useState(today);
   const [range, setRange] = useState(defaultHistoryRange);
-  const [trendMode, setTrendMode] = useState<TrendMode>("type");
+  const [trendMode, setTrendMode] = useState<TrendMode>("day");
   const [scopeTypes, setScopeTypes] = useState<AssetType[]>(readScopeStorage);
   const [loadedScope, setLoadedScope] = useState<ScopeView | null>(null);
   const [isHistoryUpdating, setIsHistoryUpdating] = useState(() => !initialDashboard);

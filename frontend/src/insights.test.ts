@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeByAsset, historyChange, investmentReturnRate, liquidityEvents, liquiditySteps, monthlyChanges } from "./insights";
+import { changeByAsset, heldTypes, historyChange, investmentReturnRate, liquidityEvents, liquiditySteps, monthlyChanges } from "./insights";
 import type { AssetTransaction, AssetValuation, HistoryPoint } from "./types";
 
 const point = (input: Partial<HistoryPoint>) => ({ date: "2026-01-01", totalValueKrw: 0, totalIncomeKrw: 0, fxGainKrw: 0, byType: {}, ...input }) as HistoryPoint;
@@ -18,6 +18,13 @@ describe("historyChange", () => {
 
   it("has no rate without assets", () => {
     expect(historyChange(point({}), point({})).profitRate).toBeNull();
+  });
+});
+
+describe("heldTypes", () => {
+  it("keeps a type that was sold or bought within the period, so the types add up to the total", () => {
+    expect(heldTypes([point({ byType: { cash: 5, bond: 3, savings: 0 } }), point({ byType: { stock: 8, cash: 5 } })])).toEqual(["stock", "bond", "cash"]);
+    expect(heldTypes([])).toEqual([]);
   });
 });
 
