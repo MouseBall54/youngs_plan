@@ -2430,3 +2430,162 @@ button[aria-label="달력 열기"]::after {
 .taxWarning {
   color: var(--color-text-warning);
 }
+
+/* ---------- Year review cards ---------- */
+
+.reviewCards [aria-roledescription="slide"] {
+  flex: 0 0 100%;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.reviewCard {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  max-width: 640px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 16px;
+  border-radius: var(--radius-container);
+  background: var(--color-background-body);
+}
+
+.reviewCard > small,
+.reviewCard p,
+.reviewCard dt,
+.reviewVersus,
+.reviewSources {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.reviewCard h3 {
+  margin-top: -8px;
+  font-size: 20px;
+}
+
+.reviewCard .reviewLead {
+  color: inherit;
+  font-size: 15px;
+}
+
+.reviewPoints,
+.reviewSources {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reviewPoints div,
+.reviewRows > div,
+.reviewPager {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reviewPoints b {
+  flex: none;
+  font-size: 17px;
+}
+
+.reviewRows,
+.reviewBars {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.reviewRows dd,
+.reviewBars dd {
+  margin: 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.reviewCard .mine dt,
+.reviewVersus td:nth-child(2) {
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+
+.reviewBars > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.reviewBars dt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reviewBars dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 8px;
+  text-align: right;
+}
+
+.reviewBars i {
+  position: relative;
+  height: 12px;
+  background: linear-gradient(var(--color-border), var(--color-border)) center / 1px 100% no-repeat;
+}
+
+.reviewBars i span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+}
+
+.reviewBars .up {
+  background: var(--color-gain);
+}
+
+.reviewBars .down {
+  background: var(--color-loss);
+}
+
+.reviewBars .neutral {
+  background: var(--chart-neutral);
+}
+
+.reviewVersus {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.reviewVersus :is(th, td) {
+  padding: 6px 0;
+  text-align: right;
+}
+
+.reviewVersus :is(th:first-child) {
+  font-weight: 400;
+  text-align: left;
+}
+
+.reviewCard summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+}
+
+.reviewSources a {
+  display: inline-block;
+  min-height: 32px;
+}
+
+.reviewPager {
+  align-items: center;
+  margin-top: 12px;
+}

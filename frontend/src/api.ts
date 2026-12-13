@@ -14,7 +14,8 @@ import type {
   SimulationIncomeInput,
   StockPrice,
   Summary,
-  TickerSearchResponse
+  TickerSearchResponse,
+  YearReview
 } from "./types";
 
 const configuredApiBase = import.meta.env.VITE_API_BASE;
@@ -40,6 +41,10 @@ export async function fetchHoldingHistories(date: string): Promise<HoldingHistor
 
 export async function fetchOverseasTax(year: string): Promise<OverseasTax> {
   return request(`/api/tax/overseas?year=${year}`);
+}
+
+export async function fetchYearReview(year: number): Promise<YearReview> {
+  return request(`/api/review?year=${year}`);
 }
 
 export async function fetchStockPrices(ticker: string): Promise<StockPrice[]> {
