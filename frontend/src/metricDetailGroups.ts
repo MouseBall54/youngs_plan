@@ -26,6 +26,8 @@ export type DividendTransactionInput = {
   accountName: string;
   transactionDate: string;
   dividendIncomeKrw: number;
+  currency: string;
+  fxRateToKrw: number;
   assetName: string | null;
   ticker: string | null;
 };
@@ -54,7 +56,7 @@ export type RealizedGainLotInput = {
   realizedGainKrw: number;
 };
 
-export type GroupedUnrealizedGainRow = {
+export type GroupedUnrealizedGainRow<T = UnrealizedGainAssetInput> = {
   key: string;
   label: string;
   accountName: string;
@@ -64,13 +66,17 @@ export type GroupedUnrealizedGainRow = {
   costKrw: number;
   gainRate: number | null;
   count: number;
+  assets: T[];
 };
 
 export type GroupedDividendIncomeRow = {
   key: string;
   label: string;
   accountName: string;
+  ticker: string | null;
   amountKrw: number;
+  /** Dollars received, when paid in dollars. */
+  amountUsd: number | null;
   count: number;
   firstDate: string;
   lastDate: string;
@@ -105,8 +111,8 @@ export type RealizedGainDetailRow = {
   exchangeBreakdownAvailable: boolean;
 };
 
-export function groupedUnrealizedGainRows(assets: UnrealizedGainAssetInput[]): GroupedUnrealizedGainRow[] {
-  const grouped = assets.reduce<Map<string, GroupedUnrealizedGainRow>>((acc, asset) => {
+export function groupedUnrealizedGainRows<T extends UnrealizedGainAssetInput>(assets: T[]): GroupedUnrealizedGainRow<T>[] {
+  const grouped = assets.reduce<Map<string, GroupedUnrealizedGainRow<T>>>((acc, asset) => {
     const key = assetMetricGroupKey(asset);
     const existing =
       acc.get(key) ??
@@ -119,11 +125,13 @@ export function groupedUnrealizedGainRows(assets: UnrealizedGainAssetInput[]): G
         amountKrw: 0,
         costKrw: 0,
         gainRate: null,
-        count: 0
+        count: 0,
+        assets: []
       };
 
     existing.amountKrw += asset.gainKrw;
     existing.costKrw += asset.costKrw;
+    existing.assets.push(asset);
     existing.count += 1;
     existing.gainRate = existing.costKrw > 0 ? roundRate((existing.amountKrw / existing.costKrw) * 100) : null;
     acc.set(key, existing);
@@ -139,57 +147,59 @@ export function realizedGainDetailRows(transactions: RealizedGainTransactionInpu
   return [...transactions]
     .filter((transaction) => transaction.realizedGainKrw !== 0)
     .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || Math.abs(b.realizedGainKrw) - Math.abs(a.realizedGainKrw))
-    .map((transaction) => {
-      const currency = transaction.currency.toUpperCase();
-      const isCashExchange = transaction.transactionType === "buy" || transaction.transactionType === "deposit";
-      const fee = transaction.fee ?? 0;
-      const quantity = !isCashExchange && transaction.quantity !== null && transaction.quantity > 0 ? transaction.quantity : null;
-      const sellTotalNative = Math.abs(nativeTransactionAmount(transaction)) - (isCashExchange ? 0 : fee);
-      const sellTotalKrw = roundKrw(sellTotalNative * transaction.fxRateToKrw);
-      const gainKrw = roundKrw(transaction.realizedGainKrw);
-      const lotTotals = realizedGainLotTotals(transaction);
-      const buyTotalKrw = lotTotals.hasCost ? roundKrw(lotTotals.buyTotalKrw) : roundKrw(sellTotalKrw - gainKrw);
-      const buyTotalNative = isCashExchange
-        ? sellTotalNative + fee
-        : lotTotals.hasCost
-        ? lotTotals.buyTotalNative
-        : currency === "KRW"
-          ? buyTotalKrw
-          : buyTotalKrw / transaction.fxRateToKrw;
-      const gainNative = sellTotalNative - buyTotalNative;
-      const isForeignCurrency = currency !== "KRW";
-      const priceGainKrw = isForeignCurrency ? roundKrw(gainNative * transaction.fxRateToKrw) : gainKrw;
-      const exchangeBreakdownAvailable = isForeignCurrency && (lotTotals.hasCost || isCashExchange);
-      const exchangeGainKrw = exchangeBreakdownAvailable ? roundKrw(gainKrw - priceGainKrw) : 0;
+    .map(realizedGainDetailRow);
+}
 
-      return {
-        id: transaction.id,
-        isCashExchange,
-        label: transaction.assetName ?? "자산",
-        accountName: transaction.accountName,
-        ticker: transaction.ticker,
-        transactionDate: transaction.transactionDate,
-        currency,
-        quantity,
-        buyUnitCostNative: quantity !== null ? buyTotalNative / quantity : null,
-        sellUnitPriceNative: quantity !== null ? sellTotalNative / quantity : null,
-        buyUnitCostKrw: quantity !== null ? buyTotalKrw / quantity : null,
-        sellUnitPriceKrw: quantity !== null ? sellTotalKrw / quantity : null,
-        buyTotalNative,
-        sellTotalNative,
-        buyTotalKrw,
-        sellTotalKrw,
-        gainNative,
-        gainKrw,
-        priceGainKrw,
-        exchangeGainKrw,
-        averageBuyFxRateToKrw: buyTotalNative > 0 ? buyTotalKrw / buyTotalNative : null,
-        sellFxRateToKrw: transaction.fxRateToKrw,
-        gainRate: buyTotalKrw > 0 ? roundRate((gainKrw / buyTotalKrw) * 100) : null,
-        nativeGainRate: buyTotalNative > 0 ? roundRate((gainNative / buyTotalNative) * 100) : null,
-        exchangeBreakdownAvailable
-      };
-    });
+export function realizedGainDetailRow(transaction: RealizedGainTransactionInput): RealizedGainDetailRow {
+  const currency = transaction.currency.toUpperCase();
+  const isCashExchange = transaction.transactionType === "buy" || transaction.transactionType === "deposit";
+  const fee = transaction.fee ?? 0;
+  const quantity = !isCashExchange && transaction.quantity !== null && transaction.quantity > 0 ? transaction.quantity : null;
+  const sellTotalNative = Math.abs(nativeTransactionAmount(transaction)) - (isCashExchange ? 0 : fee);
+  const sellTotalKrw = roundKrw(sellTotalNative * transaction.fxRateToKrw);
+  const gainKrw = roundKrw(transaction.realizedGainKrw);
+  const lotTotals = realizedGainLotTotals(transaction);
+  const buyTotalKrw = lotTotals.hasCost ? roundKrw(lotTotals.buyTotalKrw) : roundKrw(sellTotalKrw - gainKrw);
+  const buyTotalNative = isCashExchange
+    ? sellTotalNative + fee
+    : lotTotals.hasCost
+    ? lotTotals.buyTotalNative
+    : currency === "KRW"
+      ? buyTotalKrw
+      : buyTotalKrw / transaction.fxRateToKrw;
+  const gainNative = sellTotalNative - buyTotalNative;
+  const isForeignCurrency = currency !== "KRW";
+  const priceGainKrw = isForeignCurrency ? roundKrw(gainNative * transaction.fxRateToKrw) : gainKrw;
+  const exchangeBreakdownAvailable = isForeignCurrency && (lotTotals.hasCost || isCashExchange);
+  const exchangeGainKrw = exchangeBreakdownAvailable ? roundKrw(gainKrw - priceGainKrw) : 0;
+
+  return {
+    id: transaction.id,
+    isCashExchange,
+    label: transaction.assetName ?? "자산",
+    accountName: transaction.accountName,
+    ticker: transaction.ticker,
+    transactionDate: transaction.transactionDate,
+    currency,
+    quantity,
+    buyUnitCostNative: quantity !== null ? buyTotalNative / quantity : null,
+    sellUnitPriceNative: quantity !== null ? sellTotalNative / quantity : null,
+    buyUnitCostKrw: quantity !== null ? buyTotalKrw / quantity : null,
+    sellUnitPriceKrw: quantity !== null ? sellTotalKrw / quantity : null,
+    buyTotalNative,
+    sellTotalNative,
+    buyTotalKrw,
+    sellTotalKrw,
+    gainNative,
+    gainKrw,
+    priceGainKrw,
+    exchangeGainKrw,
+    averageBuyFxRateToKrw: buyTotalNative > 0 ? buyTotalKrw / buyTotalNative : null,
+    sellFxRateToKrw: transaction.fxRateToKrw,
+    gainRate: buyTotalKrw > 0 ? roundRate((gainKrw / buyTotalKrw) * 100) : null,
+    nativeGainRate: buyTotalNative > 0 ? roundRate((gainNative / buyTotalNative) * 100) : null,
+    exchangeBreakdownAvailable
+  };
 }
 
 export function groupedDividendIncomeRows(
@@ -206,13 +216,16 @@ export function groupedDividendIncomeRows(
         key,
         label: linkedAsset?.name ?? transaction.assetName ?? "자산",
         accountName: transaction.accountName,
+        ticker: transaction.ticker,
         amountKrw: 0,
+        amountUsd: transaction.currency.toUpperCase() === "USD" ? 0 : null,
         count: 0,
         firstDate: transaction.transactionDate,
         lastDate: transaction.transactionDate
       };
 
     existing.amountKrw += transaction.dividendIncomeKrw;
+    if (existing.amountUsd !== null) existing.amountUsd += transaction.dividendIncomeKrw / transaction.fxRateToKrw;
     existing.count += 1;
     if (transaction.transactionDate < existing.firstDate) existing.firstDate = transaction.transactionDate;
     if (transaction.transactionDate > existing.lastDate) existing.lastDate = transaction.transactionDate;

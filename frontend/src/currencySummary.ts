@@ -1,5 +1,12 @@
 import { realizedGainDetailRows, type RealizedGainTransactionInput } from "./metricDetailGroups";
 import type { AssetValuation } from "./types";
+import { compactKrw, compactSignedKrw, formatKrw, formatSignedKrw, formatSignedUsd, formatUsd } from "./format";
+
+/** An amount in each currency, not converted. A currency that plays no part is left out. */
+export type CurrencyAmounts = { usd?: number; krw?: number };
+
+/** "isExact" writes won in full instead of 만 and 억. */
+export type CurrencyAmountFormat = { signed?: boolean; isExact?: boolean };
 
 export type CurrencyAssetInput = Pick<
   AssetValuation,
@@ -40,7 +47,55 @@ export type RealizedCurrencyBreakdown = {
   usdGainRateNative: number | null;
   usdPriceGainKrw: number;
   usdExchangeGainKrw: number;
+  /** The part of the exchange gain that came from spending dollars: won with no dollar gain beside it. */
+  usdSpentGainKrw: number;
 };
+
+export function currencyParts(amounts: CurrencyAmounts, { signed = false, isExact = false }: CurrencyAmountFormat = {}) {
+  const krwText = isExact ? (signed ? formatSignedKrw : formatKrw) : signed ? compactSignedKrw : compactKrw;
+  const parts = [
+    ...(amounts.usd === undefined ? [] : [{ currency: "usd", value: amounts.usd, text: (signed ? formatSignedUsd : formatUsd)(amounts.usd) }]),
+    ...(amounts.krw === undefined ? [] : [{ currency: "krw", value: amounts.krw, text: krwText(amounts.krw) }])
+  ];
+  const filled = parts.filter((part) => Math.abs(part.value) >= (part.currency === "usd" ? 0.005 : 0.5));
+  if (filled.length > 0) return filled;
+  return parts.length > 0 ? parts.slice(0, 1) : [{ currency: "krw", value: 0, text: krwText(0) }];
+}
+
+export function currencyText(amounts: CurrencyAmounts, format?: CurrencyAmountFormat) {
+  return currencyParts(amounts, format)
+    .map((part) => part.text)
+    .join(" · ");
+}
+
+export function addAmounts(items: CurrencyAmounts[]): CurrencyAmounts {
+  return items.reduce<CurrencyAmounts>((sum, item) => {
+    if (item.usd !== undefined) sum.usd = roundNative((sum.usd ?? 0) + item.usd);
+    if (item.krw !== undefined) sum.krw = (sum.krw ?? 0) + item.krw;
+    return sum;
+  }, {});
+}
+
+export function breakdownAmounts({ usd, krw }: OverviewCurrencyBreakdown, figure: "value" | "cost" | "gain"): CurrencyAmounts {
+  const isHeld = (bucket: CurrencyValueBucket) => bucket.valueKrw !== 0 || bucket.costKrw !== 0;
+  return {
+    ...(isHeld(usd) && { usd: usd[`${figure}Native`] }),
+    ...(isHeld(krw) && { krw: krw[`${figure}Krw`] })
+  };
+}
+
+export function assetAmounts(assets: CurrencyAssetInput[], figure: "value" | "cost" | "gain") {
+  return breakdownAmounts(buildOverviewCurrencyBreakdown(assets), figure);
+}
+
+/** Realized gains by currency, and the exchange gain on sales that neither amount contains. */
+export function realizedAmounts(breakdown: RealizedCurrencyBreakdown): { amounts: CurrencyAmounts; exchangeGainKrw: number } {
+  const krw = breakdown.krwGainKrw + breakdown.usdSpentGainKrw;
+  return {
+    amounts: { ...(breakdown.usdGainNative !== 0 && { usd: breakdown.usdGainNative }), ...(krw !== 0 && { krw }) },
+    exchangeGainKrw: breakdown.usdExchangeGainKrw - breakdown.usdSpentGainKrw
+  };
+}
 
 export function buildOverviewCurrencyBreakdown(
   assets: CurrencyAssetInput[],
@@ -126,7 +181,8 @@ export function buildRealizedCurrencyBreakdown(
       if (row.currency === "USD") {
         acc.usdGainKrw += row.gainKrw;
         acc.usdGainNative += row.gainNative;
-        if (!row.isCashExchange) acc.usdCostNative += row.buyTotalNative;
+        if (row.isCashExchange) acc.usdSpentGainKrw += row.exchangeGainKrw;
+        else acc.usdCostNative += row.buyTotalNative;
         acc.usdPriceGainKrw += row.priceGainKrw;
         acc.usdExchangeGainKrw += row.exchangeGainKrw;
       } else {
@@ -143,7 +199,8 @@ export function buildRealizedCurrencyBreakdown(
       usdGainNative: 0,
       usdCostNative: 0,
       usdPriceGainKrw: 0,
-      usdExchangeGainKrw: 0
+      usdExchangeGainKrw: 0,
+      usdSpentGainKrw: 0
     }
   );
 

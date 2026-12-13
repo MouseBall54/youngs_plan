@@ -3,6 +3,7 @@ import { AccountsView } from "./AccountsView";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Activity,
   BarChart3,
@@ -38,7 +39,8 @@ import {
   updateTransaction
 } from "./api";
 import { type FieldErrors, hasSaleRestrictionFormChanged, normalizeNumberFields, type OriginalFx, originalFxRate } from "./assetFormState";
-import { buildOverviewCurrencyBreakdown } from "./currencySummary";
+import { addAmounts, assetAmounts, breakdownAmounts, buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown, currencyText, realizedAmounts } from "./currencySummary";
+import { CurrencyAmount } from "./CurrencyAmount";
 import type {
   Account,
   AssetPosition,
@@ -63,8 +65,13 @@ import {
   formatPercent,
   formatSignedKrw,
   formatSignedPercent,
+  formatSignedUsd,
   gainClass,
   historyCacheKey,
+  isZeroQuantityTrade,
+  type MergeView,
+  mergeViewLabels,
+  mergeViews,
   isFixedType,
   scopeTitle,
   localDateString,
@@ -104,14 +111,16 @@ import { LiquidityReleaseTable } from "./LiquidityReleaseTable";
 import { AssetFormView } from "./AssetFormView";
 import { CashFlowForm } from "./CashFlowForm";
 import { ScopeControl } from "./ScopeControl";
-import { AssetList, isZeroQuantityTrade, TransactionList } from "./AssetLists";
+import { StockButton, StockProvider } from "./StockChart";
+import { isSale, soldRows } from "./stockTrades";
+import { AssetList, SoldList, TransactionList } from "./AssetLists";
 import { historyPointsForRange, TimelineChart } from "./TimelineChart";
 import { AccountBreakdownList, AllocationAnalysis, CurrencyComposition } from "./Allocation";
 import {
   buildSummaryMetricDetails,
   overviewTotalIncomeDetail
 } from "./metricDetails";
-import { assetChange, investmentReturnRate, investmentTypes, overviewTodos } from "./insights";
+import { assetChange, investmentReturnRate, investmentTypes, mergedMovers, overviewTodos } from "./insights";
 import { MetricGrid } from "./MetricGrid";
 import {
   buildSimulation,
@@ -120,8 +129,8 @@ import {
   simulationIncomeInputFromForm,
   simulationIncomeInputFromIncome
 } from "./simulationModel";
-import { readDashboardStorage, readScopeStorage, readSimulationStorage, writeDashboardStorage, writeScopeStorage, writeSimulationStorage } from "./storage";
-import { aggregateAssetRows, type AssetSort, assetSortLabels, filterAssetRows, sortAssetRows } from "./assetRows";
+import { readChoice, readDashboardStorage, readScopeStorage, readSimulationStorage, writeChoice, writeDashboardStorage, writeScopeStorage, writeSimulationStorage } from "./storage";
+import { aggregateAssetRows, type AssetSort, assetSortLabels, companyRows, filterAssetRows, normalizeAssetName, sortAssetRows } from "./assetRows";
 import {
   assetLinkagePayload,
   assetPayload,
@@ -164,13 +173,15 @@ export function App() {
   const [isSearchingTickers, setIsSearchingTickers] = useState(false);
   const [isLoadingFx, setIsLoadingFx] = useState(false);
   const [transactionMode, setTransactionMode] = useState<TransactionMode>("buy");
-  const [overviewCurrencyView, setOverviewCurrencyView] = useState<RealizedGainCurrencyView>("krw");
+  const [overviewCurrencyView, setOverviewCurrencyView] = useState<RealizedGainCurrencyView>(() => readChoice("currency-view", ["krw", "native"]));
+  const [mergeView, setMergeView] = useState<MergeView>(() => readChoice("merge-view", mergeViews));
   const showKrwForUsd = overviewCurrencyView === "krw";
   const [isTradePanelOpen, setIsTradePanelOpen] = useState(false);
   const [assetSearchInput, setAssetSearchInput] = useState("");
   const [assetSearch, setAssetSearch] = useState("");
   const [assetSort, setAssetSort] = useState<AssetSort>("value");
   const [assetAccountFilter, setAssetAccountFilter] = useState("all");
+  const [assetListView, setAssetListView] = useState("held");
   const [simulationRange, setSimulationRange] = useState<SimulationRange>(() => readSimulationStorage().range);
   const [simulationEndDate, setSimulationEndDate] = useState(() => readSimulationStorage().endDate);
   const [simulationIncomes, setSimulationIncomes] = useState<SimulationIncome[]>(() => readSimulationStorage().incomes);
@@ -260,6 +271,27 @@ export function App() {
 
   function requestTradePanelFocus() {
     setTradePanelFocusRequest((request) => request + 1);
+  }
+
+  function changeMergeView(view: MergeView) {
+    setMergeView(view);
+    writeChoice("merge-view", view);
+  }
+
+  /** The tab being shown glides back to its top; another tab opens at its top. */
+  function goToTab(next: Tab) {
+    const isStill = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (next === tab) {
+      window.scrollTo({ top: 0, behavior: isStill ? "auto" : "smooth" });
+      return;
+    }
+    const show = () => {
+      flushSync(() => setTab(next));
+      window.scrollTo({ top: 0, behavior: "instant" });
+    };
+    if (isStill || !document.startViewTransition) return show();
+    // A second tap during the motion skips the first one, which rejects.
+    document.startViewTransition(show).ready.catch(() => undefined);
   }
 
   function changeScope(types: AssetType[]) {
@@ -538,9 +570,28 @@ export function App() {
 
   const displayedAssets = useMemo(() => aggregateAssetRows(summary?.assets ?? []), [summary]);
   const filteredAssets = useMemo(
-    () => sortAssetRows(filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, scopeTypes), assetSort),
-    [displayedAssets, assetSearch, assetAccountFilter, scopeTypes, assetSort]
+    () => {
+      const positions = filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, scopeTypes);
+      return sortAssetRows(mergeView === "merged" ? companyRows(positions) : positions.map((asset) => ({ ...asset, positions: [asset] })), assetSort);
+    },
+    [displayedAssets, assetSearch, assetAccountFilter, scopeTypes, assetSort, mergeView]
   );
+  const filteredSales = useMemo(() => {
+    const keyword = normalizeAssetName(assetSearch);
+    return transactions.filter(
+      (item) =>
+        isSale(item) &&
+        item.transactionDate <= targetDate &&
+        (assetAccountFilter === "all" || item.accountId === assetAccountFilter) &&
+        (scopeTypes.length === 0 || (item.assetType !== null && scopeTypes.includes(item.assetType))) &&
+        [item.assetName, item.ticker, item.accountName].some((text) => normalizeAssetName(text ?? "").includes(keyword))
+    );
+  }, [transactions, targetDate, assetSearch, assetAccountFilter, scopeTypes]);
+  const soldAssets = useMemo(() => soldRows(filteredSales), [filteredSales]);
+  const soldGain = useMemo(() => {
+    const breakdown = buildRealizedCurrencyBreakdown(filteredSales);
+    return { totalKrw: breakdown.totalGainKrw, ...realizedAmounts(breakdown) };
+  }, [filteredSales]);
   const accountAssetCounts = useMemo(() => {
     const counts = new Map<string, number>();
     (summary?.assets ?? []).forEach((asset) => counts.set(asset.accountId, (counts.get(asset.accountId) ?? 0) + 1));
@@ -599,14 +650,19 @@ export function App() {
     [shownSummary, shownTransactions, targetDate]
   );
   const activeOverviewDetail = activeOverviewMetric ? overviewMetricDetails.get(activeOverviewMetric) ?? null : null;
+  const totalIncomeDetail = overviewMetricDetails.get("total-income");
+  const shownAssets = shownSummary?.assets ?? [];
+  const isNativeView = !showKrwForUsd && shownSummary !== null;
   const overviewMetrics: MetricTile[] = [
     {
       key: "liquid",
       detailKey: "liquid",
       detailViews: { liquid: "현금화 가능", locked: "제한 자산" },
       title: "현금화 가능",
-      value: compactKrw(shownSummary?.liquidValueKrw ?? 0),
-      detail: `전체의 ${formatPercent(liquidityRatio)} · 제한 ${compactKrw(shownSummary?.lockedValueKrw ?? 0)}`,
+      value: isNativeView ? <CurrencyAmount amounts={assetAmounts(shownAssets.filter((asset) => asset.isLiquidByDate), "value")} /> : compactKrw(shownSummary?.liquidValueKrw ?? 0),
+      detail: `전체의 ${formatPercent(liquidityRatio)} · 제한 ${
+        isNativeView ? currencyText(assetAmounts(shownAssets.filter((asset) => !asset.isLiquidByDate), "value")) : compactKrw(shownSummary?.lockedValueKrw ?? 0)
+      }`,
       icon: <CircleDollarSign />,
       disabled: !shownSummary
     },
@@ -615,8 +671,14 @@ export function App() {
       detailKey: "total-income",
       detailViews: { "total-income": "구성", unrealized: "평가", realized: "실현", dividend: "배당" },
       title: "누적 손익",
-      value: compactSignedKrw(shownSummary?.totalIncomeKrw ?? 0),
-      detail: overviewTotalIncomeDetail(shownSummary),
+      value: isNativeView ? (
+        <CurrencyAmount amounts={addAmounts((totalIncomeDetail?.rows ?? []).map((row) => row.native?.amounts ?? {}))} signed />
+      ) : (
+        compactSignedKrw(shownSummary?.totalIncomeKrw ?? 0)
+      ),
+      detail: isNativeView
+        ? `환율 손익 ${compactSignedKrw(totalIncomeDetail?.exchangeGainKrw ?? 0)} 별도 · 모두 원화로 ${compactSignedKrw(shownSummary.totalIncomeKrw)}`
+        : overviewTotalIncomeDetail(shownSummary),
       icon: <LineChart />,
       tone: (shownSummary?.totalIncomeKrw ?? 0) >= 0 ? "positive" : "negative",
       disabled: !shownSummary
@@ -625,7 +687,7 @@ export function App() {
       key: "total-cost",
       detailKey: "total-cost",
       title: "원금",
-      value: compactKrw(shownSummary?.totalCostKrw ?? 0),
+      value: isNativeView ? <CurrencyAmount amounts={assetAmounts(shownAssets, "cost")} /> : compactKrw(shownSummary?.totalCostKrw ?? 0),
       detail: "지금 보유한 자산의 매수 원가",
       icon: <WalletCards />,
       disabled: !shownSummary
@@ -633,6 +695,7 @@ export function App() {
   ];
   const dayChange = shownSummary?.dayChange ?? null;
   const dayChangeKrw = dayChange ? dayChange.priceKrw + dayChange.fxKrw : null;
+  const movers = mergedMovers(dayChange?.movers ?? [], shownAssets).slice(0, 3);
   const monthChange = shownSummary ? assetChange(shownSummary, scopeView?.history ?? comparisonHistory, "1m") : null;
   const investmentLabels = investmentTypes.filter((type) => shownSummary?.assets.some((asset) => asset.type === type)).map((type) => assetLabels[type]);
   const holdingRate = (shownSummary && (investmentLabels.length > 0 ? investmentReturnRate(shownSummary.assets) : shownSummary.totalGainRate)) ?? null;
@@ -1160,6 +1223,7 @@ export function App() {
   const priceAge = lastPriceAt ? priceAgeText(lastPriceAt, now) : "";
 
   return (
+    <StockProvider assets={currentAssets} transactions={transactions}>
     <main className="appShell">
       <header className={isDateTab ? "appHeader hasControls" : "appHeader"}>
         <div className="appHeaderBrand">
@@ -1185,7 +1249,10 @@ export function App() {
               layout="hug"
               options={{ native: "통화별", krw: "원화" }}
               value={overviewCurrencyView}
-              onChange={(value) => setOverviewCurrencyView(value as RealizedGainCurrencyView)}
+              onChange={(value) => {
+                setOverviewCurrencyView(value as RealizedGainCurrencyView);
+                writeChoice("currency-view", value);
+              }}
             />
           )}
           <Button
@@ -1219,6 +1286,7 @@ export function App() {
               <div className="heroAssetTotal">
                 <span>{shownTitle}</span>
                 <strong>{formatKrw(shownSummary?.totalValueKrw ?? 0)}</strong>
+                {isNativeView && overviewCurrencyBreakdown && <CurrencyAmount amounts={breakdownAmounts(overviewCurrencyBreakdown, "value")} />}
               </div>
               <dl className="heroReturns">
                 <div>
@@ -1253,7 +1321,7 @@ export function App() {
                   })}
                 </dl>
               )}
-              <small>손익은 환율 변화까지 포함합니다.{investmentLabels.length > 0 && ` 보유 수익률은 ${investmentLabels.join("·")} 기준입니다.`}</small>
+              <small>{isNativeView && "총자산과 변화, 수익률은 달러 자산을 원화로 환산한 값입니다. "}손익은 환율 변화까지 포함합니다.{investmentLabels.length > 0 && ` 보유 수익률은 ${investmentLabels.join("·")} 기준입니다.`}</small>
             </div>
           </section>
 
@@ -1270,17 +1338,17 @@ export function App() {
             </section>
             <section className="panel">
               <h2>많이 움직인 종목</h2>
-              {!dayChange?.movers.length && <span className="emptyText">직전 거래일과 비교할 시세가 없습니다.</span>}
-              {dayChange?.movers.slice(0, 3).map((mover) => (
-                <div className="performanceRow" key={mover.key}>
+              {movers.length === 0 && <span className="emptyText">직전 거래일과 비교할 시세가 없습니다.</span>}
+              {movers.map((mover) => (
+                <StockButton className="performanceRow" key={mover.key} name={mover.name} tickers={mover.tickers}>
                   <span>
                     <strong>{mover.name}</strong>
                   </span>
                   <span>
-                    <b className={gainClass(mover.changeKrw)}>{compactSignedKrw(mover.changeKrw)}</b>
+                    <b className={gainClass(mover.changeKrw)}>{isNativeView && mover.changeUsd !== null ? formatSignedUsd(mover.changeUsd) : compactSignedKrw(mover.changeKrw)}</b>
                     <em className={gainClass(mover.changeKrw)}>{formatSignedPercent(mover.rate)}</em>
                   </span>
-                </div>
+                </StockButton>
               ))}
             </section>
           </div>
@@ -1317,7 +1385,7 @@ export function App() {
             <div className="sectionHeader">
               <div>
                 <h2>기간별 추이</h2>
-                <span>세로축은 변화가 보이도록 맞춰, 0부터 시작하지 않을 수 있습니다.</span>
+                <span>{isNativeView && "달러 자산은 원화로 환산합니다. "}세로축은 변화가 보이도록 맞춰, 0부터 시작하지 않을 수 있습니다.</span>
               </div>
               <div className="sectionControls trendControls">
                 <Segmented label="추이 보기 방식" options={{ total: "평가액", liquid: "현금화 가능", table: "표" }} value={trendView} onChange={setTrendView} />
@@ -1349,6 +1417,8 @@ export function App() {
           history={scopeView?.history ?? comparisonHistory}
           transactions={shownTransactions}
           title={shownTitle}
+          mergeView={mergeView}
+          onMergeViewChange={changeMergeView}
         />
       )}
 
@@ -1359,13 +1429,20 @@ export function App() {
               <div>
                 <h2>자산 목록</h2>
                 <span>
-                  {filteredAssets.length}개
-                  {(summary?.assets.length ?? 0) > displayedAssets.length ? ` · 매수 ${summary?.assets.length ?? 0}건` : ""}
+                  {assetListView === "sold" ? (
+                    `${soldAssets.length}개 · 매도·만기 ${filteredSales.length}건`
+                  ) : (
+                    <>
+                      {filteredAssets.length}개
+                      {(summary?.assets.length ?? 0) > displayedAssets.length ? ` · 매수 ${summary?.assets.length ?? 0}건` : ""}
+                    </>
+                  )}
                 </span>
               </div>
               <Button label="거래 등록" variant="primary" onClick={() => openNewTrade("buy")} icon={<Plus size={17} />} />
             </div>
 
+            <Segmented label="자산 목록 종류" options={{ held: "보유 중", sold: "매도·실현손익" }} value={assetListView} onChange={setAssetListView} />
             <div className="assetToolbar">
               <TextInput
                 label="자산 검색"
@@ -1381,14 +1458,16 @@ export function App() {
                   setAssetSearch(value);
                 }}
               />
-              <Selector
-                label="정렬"
-                isLabelHidden
-                htmlName="assetSort"
-                value={assetSort}
-                options={labelOptions(assetSortLabels)}
-                onChange={(value) => setAssetSort(value as AssetSort)}
-              />
+              {assetListView === "held" && (
+                <Selector
+                  label="정렬"
+                  isLabelHidden
+                  htmlName="assetSort"
+                  value={assetSort}
+                  options={labelOptions(assetSortLabels)}
+                  onChange={(value) => setAssetSort(value as AssetSort)}
+                />
+              )}
               <Selector
                 label="계좌 필터"
                 isLabelHidden
@@ -1398,6 +1477,7 @@ export function App() {
                 onChange={setAssetAccountFilter}
               />
             </div>
+            {assetListView === "held" && <Segmented label="여러 계좌에 있는 종목" options={mergeViewLabels} value={mergeView} onChange={(value) => changeMergeView(value as MergeView)} />}
             {isTradePanelOpen && (
               <section className="panel tradeEntryPanel" ref={tradePanelRef}>
                 <div className="sectionHeader">
@@ -1478,14 +1558,33 @@ export function App() {
                 )}
               </section>
             )}
-            <AssetList
-              assets={filteredAssets}
-              totalValueKrw={summary?.totalValueKrw ?? 0}
-              showKrwForUsd={showKrwForUsd}
-              onTrade={openTradeFor}
-              onEdit={startAssetEdit}
-              onDelete={(asset) => void removeAsset(asset)}
-            />
+            {assetListView === "sold" ? (
+              <>
+                {filteredSales.length > 0 && (
+                  <div className="soldTotal">
+                    <span>실현손익 합계</span>
+                    <b className={showKrwForUsd ? gainClass(soldGain.totalKrw) : ""}>
+                      {showKrwForUsd ? formatSignedKrw(soldGain.totalKrw) : <CurrencyAmount amounts={soldGain.amounts} signed isExact />}
+                    </b>
+                    {!showKrwForUsd && soldGain.exchangeGainKrw !== 0 && (
+                      <small>
+                        환율 손익 {formatSignedKrw(soldGain.exchangeGainKrw)} 별도 · 모두 원화로 {formatSignedKrw(soldGain.totalKrw)}
+                      </small>
+                    )}
+                  </div>
+                )}
+                <SoldList rows={soldAssets} accountId={assetAccountFilter === "all" ? undefined : assetAccountFilter} showKrwForUsd={showKrwForUsd} />
+              </>
+            ) : (
+              <AssetList
+                assets={filteredAssets}
+                totalValueKrw={summary?.totalValueKrw ?? 0}
+                showKrwForUsd={showKrwForUsd}
+                onTrade={openTradeFor}
+                onEdit={startAssetEdit}
+                onDelete={(asset) => void removeAsset(asset)}
+              />
+            )}
           </section>
 
           <section className="panel transactionPanel">
@@ -1497,6 +1596,7 @@ export function App() {
             </div>
             <TransactionList
               transactions={transactions}
+              showKrwForUsd={showKrwForUsd}
               onEdit={startTransactionEdit}
               onDelete={(transaction) => void removeTransaction(transaction)}
             />
@@ -1562,13 +1662,14 @@ export function App() {
       )}
 
       <nav className="bottomNav" aria-label="주요 메뉴">
-        <TabButton active={tab === "overview"} icon={<BarChart3 />} label="요약" onClick={() => setTab("overview")} />
-        <TabButton active={tab === "insights"} icon={<Target />} label="인사이트" onClick={() => setTab("insights")} />
-        <TabButton active={tab === "assets"} icon={<LineChart />} label="자산" onClick={() => setTab("assets")} />
-        <TabButton active={tab === "simulation"} icon={<CircleDollarSign />} label="시뮬레이션" onClick={() => setTab("simulation")} />
-        <TabButton active={tab === "accounts"} icon={<WalletCards />} label="계좌" onClick={() => setTab("accounts")} />
+        <TabButton active={tab === "overview"} icon={<BarChart3 />} label="요약" onClick={() => goToTab("overview")} />
+        <TabButton active={tab === "insights"} icon={<Target />} label="인사이트" onClick={() => goToTab("insights")} />
+        <TabButton active={tab === "assets"} icon={<LineChart />} label="자산" onClick={() => goToTab("assets")} />
+        <TabButton active={tab === "simulation"} icon={<CircleDollarSign />} label="시뮬레이션" onClick={() => goToTab("simulation")} />
+        <TabButton active={tab === "accounts"} icon={<WalletCards />} label="계좌" onClick={() => goToTab("accounts")} />
       </nav>
     </main>
+    </StockProvider>
   );
 }
 

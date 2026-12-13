@@ -12,7 +12,7 @@ import {
   Vault,
   Wallet
 } from "lucide-react";
-import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown } from "./currencySummary";
+import { buildOverviewCurrencyBreakdown, buildRealizedCurrencyBreakdown, type CurrencyAmounts } from "./currencySummary";
 import type { Account, AssetMarket, AssetType, AssetValuation, DashboardData, SimulationAvailability } from "./types";
 import { today } from "./format";
 import { roundNumber } from "./assetRows";
@@ -153,11 +153,13 @@ export type OverviewCurrencyBreakdown = ReturnType<typeof buildOverviewCurrencyB
 
 export type RealizedCurrencyBreakdown = ReturnType<typeof buildRealizedCurrencyBreakdown>;
 
-type MetricDetailDisplay = {
-  amountText: string;
+/** What a row shows when dollars stay dollars. */
+type MetricDetailNative = {
+  amounts: CurrencyAmounts;
+  /** Puts dollar and won rows in one order of size; rows without it keep theirs. */
+  orderKrw?: number;
   rateText?: string;
-  toneValue: number;
-  details: MetricDetailRowDetail[];
+  details?: MetricDetailRowDetail[];
 };
 
 export type MetricDetailRowDetail = {
@@ -170,13 +172,14 @@ export type MetricDetailRowDetail = {
 export type MetricDetailRow = {
   id: string;
   label: string;
+  /** Opens its price chart. */
+  ticker?: string | null;
   meta: string;
-  currency?: string;
   amountKrw: number;
   rateText?: string;
   tone?: "neutral" | "positive" | "negative" | "warning";
   details?: MetricDetailRowDetail[];
-  displayByCurrency?: Partial<Record<RealizedGainCurrencyView, MetricDetailDisplay>>;
+  native?: MetricDetailNative;
 };
 
 export type MetricDetail = {
@@ -190,6 +193,10 @@ export type MetricDetail = {
   note?: string;
   summaryItems?: MetricDetailRowDetail[];
   groupRowsByTone?: boolean;
+  /** The total by currency, when adding up rounded rows could be a cent off. */
+  totalAmounts?: CurrencyAmounts;
+  /** Exchange gain that the amounts by currency leave out. */
+  exchangeGainKrw?: number;
 };
 
 export type MetricTone = "neutral" | "positive" | "negative" | "warning";

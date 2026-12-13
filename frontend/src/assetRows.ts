@@ -11,7 +11,8 @@ import {
   priceSourceLabels,
   toNumberOrNull
 } from "./format";
-import type { AssetForm } from "./model";
+import { buildOverviewCurrencyBreakdown } from "./currencySummary";
+import type { AssetForm, OverviewCurrencyBreakdown } from "./model";
 
 export function aggregateAssetRows(assets: AssetValuation[]): AssetValuation[] {
   const groups = assets.reduce<Map<string, AssetValuation[]>>((acc, asset) => {
@@ -34,7 +35,7 @@ export const assetSortLabels = {
 
 export type AssetSort = keyof typeof assetSortLabels;
 
-export function sortAssetRows(assets: AssetValuation[], sort: AssetSort) {
+export function sortAssetRows<T extends AssetValuation>(assets: T[], sort: AssetSort): T[] {
   const compare: Record<AssetSort, (a: AssetValuation, b: AssetValuation) => number> = {
     value: (a, b) => b.valueKrw - a.valueKrw,
     gain: (a, b) => b.gainKrw - a.gainKrw,
@@ -122,8 +123,78 @@ export function assetAggregationKey(asset: AssetValuation) {
   return `${asset.accountId}:${assetAggregationIdentity(asset)}`;
 }
 
-export function assetDetailAggregationKey(asset: AssetValuation) {
-  return assetAggregationIdentity(asset);
+export type CompanyRow = AssetValuation & { positions: AssetValuation[] };
+
+/** One row per company: the same stock in several accounts, and its share classes (GOOGL and GOOG), belong together. */
+export function companyRows(assets: AssetValuation[]): CompanyRow[] {
+  // The same ticker may have been saved under different names.
+  const firstByTicker = new Map<string, AssetValuation>();
+  for (const asset of assets) {
+    const ticker = tickerOf(asset);
+    if (ticker && !firstByTicker.has(ticker)) firstByTicker.set(ticker, asset);
+  }
+  const groups = new Map<string, AssetValuation[]>();
+  for (const asset of assets) {
+    const named = firstByTicker.get(tickerOf(asset)) ?? asset;
+    const maturity = asset.type === "bond" ? asset.maturityDate ?? "" : "";
+    const key = [named.type, asset.market, asset.currency, normalizeAssetName(companyName(named)), maturity].join(":");
+    groups.set(key, [...(groups.get(key) ?? []), asset]);
+  }
+  return [...groups.values()].map((positions) => {
+    const name = assetTickers(positions).length > 1 ? companyName(positions[0]) : positions[0].name;
+    return { ...aggregateAssetGroup(positions), name, positions };
+  });
+}
+
+export type AssetDetailItem = {
+  key: string;
+  name: string;
+  tickers: string[];
+  accounts: Array<{ id: string; name: string }>;
+  costKrw: number;
+  valueKrw: number;
+  gainKrw: number;
+  gainRate: number | null;
+  groupShare: number | null;
+  totalShare: number | null;
+  currencyBreakdown: OverviewCurrencyBreakdown;
+};
+
+/** One item per company, or per position when the accounts are kept apart. */
+export function assetDetailItems(assets: AssetValuation[], groupValueKrw: number, totalValueKrw: number, isMerged = true) {
+  const rows = isMerged ? companyRows(assets) : aggregateAssetRows(assets).map((asset) => ({ ...asset, positions: assets.filter((lot) => asset.lotIds!.includes(lot.id)) }));
+  return rows
+    .map((asset) => {
+      const group = asset.positions;
+      const currencyBreakdown = buildOverviewCurrencyBreakdown(group, asset.valueKrw, asset.costKrw);
+      return {
+        key: asset.id,
+        name: asset.name,
+        tickers: assetTickers(group),
+        accounts: [...new Map(group.map((lot) => [lot.accountId, lot.accountName]))].map(([id, name]) => ({ id, name })),
+        costKrw: asset.costKrw,
+        valueKrw: asset.valueKrw,
+        gainKrw: asset.gainKrw,
+        gainRate: asset.gainRate,
+        groupShare: groupValueKrw > 0 ? roundNumber((asset.valueKrw / groupValueKrw) * 100, 1) : null,
+        totalShare: totalValueKrw > 0 ? roundNumber((asset.valueKrw / totalValueKrw) * 100, 1) : null,
+        currencyBreakdown
+      };
+    })
+    .sort((a, b) => b.valueKrw - a.valueKrw);
+}
+
+export function assetTickers(assets: AssetValuation[]) {
+  return [...new Set(assets.map(tickerOf).filter(Boolean))];
+}
+
+function tickerOf(asset: AssetValuation) {
+  return asset.ticker?.trim().toUpperCase() ?? "";
+}
+
+/** "알파벳 A" and "알파벳 C" are two classes of one US company. Elsewhere a last letter can tell funds apart. */
+function companyName(asset: AssetValuation) {
+  return asset.market === "us" && asset.ticker ? asset.name.trim().replace(/\s+(class\s+)?[A-C]$/i, "") : asset.name;
 }
 
 function assetAggregationIdentity(asset: AssetValuation) {

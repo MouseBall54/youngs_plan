@@ -9,8 +9,11 @@ import {
   formatKrw,
   formatQuantity,
   formatSignedPercent,
-  gainClass
+  gainClass,
+  type MergeView,
+  mergeViewLabels
 } from "./format";
+import { StockButton } from "./StockChart";
 import { PanelTitle, Segmented } from "./ui";
 import {
   buildTransactionFlow,
@@ -25,12 +28,16 @@ export function ComparisonDashboardView({
   summary,
   history,
   transactions,
-  title
+  title,
+  mergeView,
+  onMergeViewChange
 }: {
   summary: Summary | null;
   history: HistoryPoint[];
   transactions: AssetTransaction[];
   title: string;
+  mergeView: MergeView;
+  onMergeViewChange: (view: MergeView) => void;
 }) {
   const [period, setPeriod] = useState<ChangePeriod>("1m");
   if (!summary) {
@@ -43,8 +50,8 @@ export function ComparisonDashboardView({
     );
   }
 
-  const topPerformers = performanceRows(summary.assets, "top");
-  const bottomPerformers = performanceRows(summary.assets, "bottom");
+  const topPerformers = performanceRows(summary.assets, "top", mergeView === "merged");
+  const bottomPerformers = performanceRows(summary.assets, "bottom", mergeView === "merged");
   const change = assetChange(summary, history, period);
   const causes = change && [
     { label: "입출금", detail: "넣은 돈 - 뺀 돈", amountKrw: change.flowKrw },
@@ -55,7 +62,7 @@ export function ComparisonDashboardView({
   return (
     <section className="insightDashboard">
       <section className="insightPanel">
-        <PanelTitle icon={<Activity />} title={`왜 달라졌나 · ${title}`} detail="입출금, 가격, 환율로 나눈 변화입니다." />
+        <PanelTitle icon={<Activity />} title={`왜 달라졌나 · ${title}`} detail="입출금, 가격, 환율로 나눈 변화입니다. 달러 자산은 원화로 환산합니다." />
         <Segmented label="비교 기간" options={changePeriodLabels} value={period} onChange={(value) => setPeriod(value as ChangePeriod)} />
         {!change || !causes ? (
           <span className="emptyText">비교할 기록이 없습니다.</span>
@@ -94,6 +101,7 @@ export function ComparisonDashboardView({
         )}
       </section>
 
+      <Segmented label="여러 계좌에 있는 종목" options={mergeViewLabels} value={mergeView} onChange={(value) => onMergeViewChange(value as MergeView)} />
       <section className="insightGrid">
         <article className="insightPanel">
           <PanelTitle icon={<TrendingUp />} title="수익 종목" detail="수익률이 높은 순서로 최대 3개" />
@@ -116,6 +124,9 @@ const changePeriodLabels: Record<ChangePeriod, string> = { "1w": "1주", "1m": "
 export type PerformanceRow = {
   key: string;
   label: string;
+  detail: string;
+  tickers: string[];
+  accountId?: string;
   valueKrw: number;
   gainKrw: number;
   gainRate: number | null;
@@ -185,16 +196,18 @@ function PerformanceList({ rows, emptyText }: { rows: PerformanceRow[]; emptyTex
   return (
     <div className="performanceList">
       {rows.map((row) => (
-        <div className="performanceRow" key={row.key}>
+        <StockButton className="performanceRow" key={row.key} name={row.label} tickers={row.tickers} accountId={row.accountId}>
           <span>
             <strong>{row.label}</strong>
-            <small>{formatKrw(row.valueKrw)}</small>
+            <small>
+              {formatKrw(row.valueKrw)} · {row.detail}
+            </small>
           </span>
           <span>
             <b className={gainClass(row.gainKrw)}>{compactSignedKrw(row.gainKrw)}</b>
             <em className={gainClass(row.gainKrw)}>{formatSignedPercent(row.gainRate)}</em>
           </span>
-        </div>
+        </StockButton>
       ))}
     </div>
   );

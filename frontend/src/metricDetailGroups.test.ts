@@ -28,6 +28,8 @@ function dividend(input: Partial<DividendTransactionInput> & Pick<DividendTransa
   return {
     assetId: null,
     positionKey: null,
+    currency: "KRW",
+    fxRateToKrw: 1,
     assetName: "AAPL",
     ticker: "AAPL",
     ...input

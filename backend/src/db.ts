@@ -864,6 +864,17 @@ export async function listAssetPriceHistory(
   return result.rows;
 }
 
+export async function listTickerPrices(ticker: string): Promise<Array<{ date: string; price: number; currency: string }>> {
+  const result = await pool.query<{ date: string; price: number; currency: string }>(
+    `SELECT price_date::text AS "date", close_price::float AS "price", currency
+     FROM asset_price_history
+     WHERE ticker = upper(trim($1))
+     ORDER BY price_date ASC`,
+    [ticker]
+  );
+  return result.rows;
+}
+
 export async function upsertFxRateHistory(input: {
   baseCurrency: string;
   quoteCurrency: string;

@@ -80,6 +80,8 @@ export type BreakdownItem = {
   liquidValueKrw: number;
 };
 
+export type StockPrice = { date: string; price: number; currency: string };
+
 export type DayChange = {
   since: string;
   priceKrw: number;
