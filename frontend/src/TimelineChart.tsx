@@ -4,7 +4,7 @@ import type { HistoryChange } from "./insights";
 import type { AssetType, HistoryPoint } from "./types";
 import { assetLabels, formatAxisKrw, formatDisplayDate, formatKrw, formatSignedKrw, gainClass, historyRangeDays, shiftDate, typeColors } from "./format";
 
-export function historyPointsForRange(points: HistoryPoint[], targetDate: string, range: string) {
+export function historyPointsForRange<T extends { date: string }>(points: T[], targetDate: string, range: string) {
   if (range === "all") return points;
 
   const days = historyRangeDays(range);
@@ -12,18 +12,19 @@ export function historyPointsForRange(points: HistoryPoint[], targetDate: string
   return points.filter((point) => point.date >= startDate && point.date <= targetDate);
 }
 
-const width = 340;
-const height = 200;
-const left = 46;
-const right = 8;
-const top = 10;
-const bottom = 8;
-const plotWidth = width - left - right;
+export const width = 340;
+export const height = 200;
+export const left = 46;
+export const right = 8;
+export const top = 10;
+export const bottom = 8;
+export const plotWidth = width - left - right;
 
-/** The frame both charts share: y-axis lines, and picking a column by finger, mouse or arrow keys. */
-function ChartFrame({
+/** The frame these charts share: y-axis lines, and picking a column by finger, mouse or arrow keys. */
+export function ChartFrame({
   label,
   ticks,
+  formatTick = formatAxisKrw,
   toY,
   dates,
   activeIndex,
@@ -35,6 +36,7 @@ function ChartFrame({
 }: {
   label: string;
   ticks: number[];
+  formatTick?: (value: number) => string;
   toY: (value: number) => number;
   dates: Array<{ date: string }>;
   activeIndex: number;
@@ -89,7 +91,7 @@ function ChartFrame({
             <g className="chartYAxisTick" key={tick}>
               <line className={tick === 0 ? "zero" : undefined} x1={left} x2={width - right} y1={toY(tick)} y2={toY(tick)} />
               <text x="2" y={toY(tick)} dominantBaseline="middle">
-                {formatAxisKrw(tick)}
+                {formatTick(tick)}
               </text>
             </g>
           ))}
@@ -105,7 +107,7 @@ function ChartFrame({
   );
 }
 
-const yScale = (ticks: number[]) => {
+export const yScale = (ticks: number[]) => {
   const min = ticks[0];
   const span = ticks[ticks.length - 1] - min;
   return (value: number) => height - bottom - ((value - min) / span) * (height - top - bottom);
@@ -266,7 +268,7 @@ export const MonthChart = memo(function MonthChart({
   );
 });
 
-function ChartEmpty({ isUpdating }: { isUpdating: boolean }) {
+export function ChartEmpty({ isUpdating }: { isUpdating: boolean }) {
   return (
     <div className="chartWrap" aria-busy={isUpdating}>
       <span className="emptyText">{isUpdating ? "추이 데이터를 불러오는 중입니다." : "표시할 추이 데이터가 없습니다."}</span>

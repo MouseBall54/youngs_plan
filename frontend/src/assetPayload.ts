@@ -8,7 +8,7 @@ import {
 } from "./assetFormState";
 import type { Account, AssetPosition, AssetTransaction, AssetValuation } from "./types";
 import { type AssetForm, chooseAccountId, emptyAssetForm, type TransactionMode } from "./model";
-import { assetAggregationKey } from "./assetRows";
+import { assetAggregationKey, normalizeAssetName } from "./assetRows";
 import { isFixedType, localDateString, toNumberOrNull } from "./format";
 
 export function numericAssetForm(mode: TransactionMode, form: AssetForm) {
@@ -23,6 +23,17 @@ export function numericAssetForm(mode: TransactionMode, form: AssetForm) {
     ...(hasFxRate && { fxRateToKrw: "환율" }),
     ...(mode === "buy" && form.type === "bond" && { maturityAmount: "만기 상환금액", maturityFxRateToKrw: "상환 환율" })
   });
+}
+
+/** Saved without its ticker, a stock or bond gets no prices and stands apart from what is already held. */
+export function isTickerMissing(form: AssetForm) {
+  return (form.type === "stock" || form.type === "dividend" || form.type === "bond") && !form.ticker.trim();
+}
+
+/** What is already held under the name in the form; one with a ticker comes first. */
+export function heldByName(form: AssetForm, positions: AssetPosition[]) {
+  const held = positions.filter((position) => position.type !== "cash" && normalizeAssetName(position.name) === normalizeAssetName(form.name));
+  return held.find((position) => position.ticker) ?? held[0];
 }
 
 export function checkAssetForm(mode: TransactionMode, input: AssetForm, isPurchaseLocked: boolean) {

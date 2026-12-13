@@ -383,14 +383,14 @@ function signedNative(value: number, currency: string) {
   return `${value > 0 ? "+" : ""}${formatNativeAmount(value, currency)}`;
 }
 
-function tradeText(trade: AssetTransaction, money: (value: number) => string) {
+export function tradeText(trade: AssetTransaction, money: (value: number) => string) {
   if (trade.transactionType === "maturity") return `만기 상환 ${money(nativeTransactionAmount(trade))}`;
   const label = sideLabels[trade.transactionType as "buy" | "sell"];
   if (!trade.quantity || !trade.price) return `${label} ${money(nativeTransactionAmount(trade))}`;
   return `${label} ${formatQuantity(trade.quantity)}${trade.assetType && isFixedType(trade.assetType) ? "건" : "주"} × ${money(trade.price)}`;
 }
 
-function TradeSymbol({ side }: { side: "buy" | "sell" }) {
+export function TradeSymbol({ side }: { side: "buy" | "sell" }) {
   return (
     <svg className="tradeSymbol" viewBox="0 0 12 10" aria-hidden="true">
       <path className={`tradeMarker ${side}`} d={side === "buy" ? "M6 1 11 9H1Z" : "M6 9 11 1H1Z"} />

@@ -87,14 +87,23 @@ export function FoldedName(pick: StockPick) {
 
 function AssetSummary({ asset, title = asset.name, place, tickers = [], accountId, totalValueKrw, showKrwForUsd }: { asset: AssetValuation; title?: string; place: string; tickers?: string[]; accountId?: string } & AssetRowActions) {
   const display = assetDisplayValue(asset, showKrwForUsd);
+  // Share classes of one company have different prices, so their average means nothing.
+  const hasShares = asset.quantity !== null && asset.averageCost !== null && !isFixedType(asset.type) && tickers.length < 2;
   return (
     <summary>
       <span>
         <FoldedName name={title} tickers={tickers} accountId={accountId} />
         <small>
+          {hasShares && `${formatQuantity(asset.quantity!)}주 · `}
           {place} · 비중 {formatPercent(totalValueKrw > 0 ? (asset.valueKrw / totalValueKrw) * 100 : 0)}
           {asset.lastPriceError && <em className="errorText"> · 시세 오류</em>}
         </small>
+        {hasShares && (
+          <small className="shareFigures">
+            평균 {formatNativeAmount(asset.averageCost!, asset.currency)}
+            {asset.currentValue !== null && ` · 시세 ${formatNativeAmount(asset.currentValue, asset.currency)}`}
+          </small>
+        )}
       </span>
       <span>
         <b>{display.value}</b>

@@ -425,7 +425,12 @@ small.negative {
   white-space: nowrap;
 }
 
-.foldedRow > summary > span:nth-last-child(2) > small::after {
+/* Prices are there to be compared, so they wrap rather than get cut off. */
+.foldedRow > summary > span:nth-last-child(2) > small.shareFigures {
+  white-space: normal;
+}
+
+.foldedRow > summary > span:nth-last-child(2) > small:last-child::after {
   content: " ›";
 }
 
@@ -2000,7 +2005,7 @@ button[aria-label="달력 열기"]::after {
   }
 
   /* Nine periods do not fit on one line. */
-  .trendRanges .astryx-segmented-control:has(> :nth-child(8)) {
+  :is(.trendRanges, .holdingChart) .astryx-segmented-control:has(> :nth-child(8)) {
     display: grid;
     height: auto;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -2137,6 +2142,10 @@ button[aria-label="달력 열기"]::after {
   fill: var(--chart-3);
 }
 
+.tradeMarker.dividend {
+  fill: var(--chart-4);
+}
+
 .tradeMarker.active {
   stroke: var(--color-text-primary);
 }
@@ -2189,6 +2198,69 @@ button[aria-label="달력 열기"]::after {
 }
 
 .stockTrades li :is(strong, small, b) {
+  display: block;
+}
+
+.holdingChart {
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.holdingChart > :is(.chartWrap, .chartLegend + *) {
+  margin-top: 12px;
+}
+
+.principalLine {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.gainArea {
+  fill: var(--color-gain);
+  opacity: 0.16;
+}
+
+.lossArea {
+  fill: var(--color-loss);
+  opacity: 0.16;
+}
+
+.chartLegend :is(.valueKey, .principalKey) {
+  width: 14px;
+  height: 3px;
+  flex-basis: 14px;
+  vertical-align: middle;
+}
+
+.valueKey {
+  background: var(--chart-1);
+}
+
+.principalKey {
+  background: var(--color-text-primary);
+}
+
+/* Room for one trade, so the list below rarely jumps. */
+.holdingTrades {
+  min-height: 44px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.holdingTrades li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.holdingTrades small {
   display: block;
 }
 

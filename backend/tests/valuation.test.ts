@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildProjectionHistory, dayChange, estimateAssetValueKrw, summarizeByDate } from "../src/valuation.js";
+import { buildHoldingHistories, buildProjectionHistory, dayChange, estimateAssetValueKrw, summarizeByDate } from "../src/valuation.js";
 import type { AssetWithAccount } from "../src/types.js";
 
 const baseAsset: AssetWithAccount = {
@@ -232,6 +232,26 @@ describe("valuation", () => {
     });
     expect(points.map((point) => point.fxGainKrw)).toEqual([0, 1000, 3000, 3000]);
     expect(points.map((point) => point.byType)).toEqual([{ cash: 100_000 }, { cash: 101_000 }, {}, {}]);
+  });
+
+  it("splits the totals of a day by stock and account, also after a sale", () => {
+    const lots: AssetWithAccount[] = [
+      { ...baseAsset, currentValue: 90, quantity: 4, valuationDate: "2026-06-01" },
+      { ...baseAsset, id: "asset-2", averageCost: 70, currentValue: 90, valuationDate: "2026-06-02" },
+      { ...baseAsset, id: "asset-3", accountId: "account-2", currentValue: 90, valuationDate: "2026-06-02" },
+      { ...baseAsset, id: "cash", type: "cash", ticker: null, quantity: null, averageCost: null, currentValue: 50, valuationDate: "2026-06-01" }
+    ];
+    const data = { quantities: [{ assetId: "asset-1", date: "2026-06-01", quantity: 10 }, { assetId: "asset-1", date: "2026-06-03", quantity: 4 }] };
+    const { dates, holdings } = buildHoldingHistories(lots, "2026-06-03", 3, data);
+    expect(holdings.map((holding) => [holding.accountId, holding.values, holding.costs])).toEqual([
+      ["account-1", [900, 1800, 1260], [1000, 1700, 1100]],
+      ["account-2", [0, 900, 900], [0, 1000, 1000]]
+    ]);
+    dates.forEach((date, index) => {
+      const total = summarizeByDate(lots.slice(0, 3), date, {}, data);
+      expect(holdings.reduce((sum, holding) => sum + holding.valuesKrw[index], 0)).toBe(total.totalValueKrw);
+      expect(holdings.reduce((sum, holding) => sum + holding.costsKrw[index], 0)).toBe(total.totalCostKrw);
+    });
   });
 
   describe("dayChange", () => {

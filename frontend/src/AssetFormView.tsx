@@ -23,7 +23,7 @@ import {
 import type { AccountCashSummary, AssetForm, TransactionMode } from "./model";
 import { DateField, errorStatus, FormError, labelOptions } from "./ui";
 import { estimateMaturityGain, formatNativeAmount } from "./assetRows";
-import { formFromSelectedPosition, numericAssetForm } from "./assetPayload";
+import { formFromSelectedPosition, heldByName, isTickerMissing, numericAssetForm } from "./assetPayload";
 
 export function AssetFormView({
   accounts,
@@ -45,6 +45,8 @@ export function AssetFormView({
   onChange,
   onSearchTicker,
   onSelectTicker,
+  isUnlisted,
+  onUnlisted,
   onEditPurchase,
   onSubmit
 }: {
@@ -68,6 +70,9 @@ export function AssetFormView({
   onChange: (form: AssetForm) => void;
   onSearchTicker: () => void;
   onSelectTicker: (ticker: TickerSearchResult) => void;
+  /** The user said the typed name is not among the search results. */
+  isUnlisted: boolean;
+  onUnlisted: () => void;
   onEditPurchase: (transaction: AssetTransaction) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
@@ -198,10 +203,16 @@ export function AssetFormView({
                     </span>
                   </button>
                 ))}
+                {!isAssetEdit && !isTransactionEdit && isTickerMissing(form) && !heldByName(form, positions)?.ticker && (
+                  <button type="button" onClick={onUnlisted}>
+                    <strong>목록에 없음</strong>
+                    <span>시세 없이 등록</span>
+                  </button>
+                )}
               </div>
             )}
-            {tickerResults?.length === 0 && !form.ticker && !isSearchingTickers && (form.type === "stock" || form.type === "dividend") && (
-              <p className="fieldHelp">찾은 종목이 없습니다. 이대로 저장하면 시세가 자동으로 바뀌지 않습니다.</p>
+            {(isUnlisted || tickerResults?.length === 0) && !isSearchingTickers && isTickerMissing(form) && (
+              <p className="fieldHelp">{isUnlisted ? "시세 없이 등록합니다." : "찾은 종목이 없습니다."} 이대로 저장하면 시세가 자동으로 바뀌지 않습니다.</p>
             )}
             <div className="formGrid two">
               <Selector
