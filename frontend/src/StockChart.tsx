@@ -2,7 +2,7 @@ import { createContext, type KeyboardEvent, type PointerEvent, type ReactNode, u
 import { ChartLine } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Selector } from "@astryxdesign/core/Selector";
-import { fetchStockPrices } from "./api";
+import { fetchStockDetail } from "./api";
 import { formatNativeAmount } from "./assetRows";
 import { timelineChartYAxisTicks } from "./chartScale";
 import { buildOverviewCurrencyBreakdown } from "./currencySummary";
@@ -10,11 +10,11 @@ import { formatDisplayDate, formatQuantity, formatSignedKrw, formatSignedPercent
 import { realizedGainDetailRow } from "./metricDetailGroups";
 import { saleTotals, tradeMarkers } from "./stockTrades";
 import { chartAxisPoints } from "./TimelineChart";
-import type { AssetTransaction, AssetValuation, StockPrice } from "./types";
+import type { AssetTransaction, AssetValuation, StockFigures, StockPrice } from "./types";
 import { Segmented } from "./ui";
 
 /** A stock picked somewhere on the screen. One company can have several tickers. */
-export type StockPick = { name: string; tickers: string[]; accountId?: string };
+export type StockPick = { name: string; tickers: string[]; accountId?: string; range?: Range };
 
 type StockData = { assets: AssetValuation[]; transactions: AssetTransaction[] };
 
@@ -66,8 +66,8 @@ export function ChartButton(pick: StockPick) {
   );
 }
 
-const rangeDays = { "3m": 90, "6m": 180, "1y": 365 };
-const rangeLabels = { trades: "전체", "1y": "1년", "6m": "6개월", "3m": "3개월" };
+const rangeDays = { "3m": 90, "6m": 180, "1y": 365, "3y": 365 * 3 };
+const rangeLabels = { trades: "전체", "3y": "3년", "1y": "1년", "6m": "6개월", "3m": "3개월" };
 type Range = keyof typeof rangeLabels;
 
 const sideLabels = { buy: "매수", sell: "매도" };
@@ -79,14 +79,15 @@ const right = 12;
 const top = 14;
 const bottom = 14;
 
-/** Daily closes of a stock with every buy and sale on them. */
-export function StockChart({ name, tickers, accountId }: StockPick) {
+/** Daily closes of a stock with every buy and sale on them, and what the market pays for its earnings. */
+export function StockChart({ name, tickers, accountId, range: firstRange = "trades" }: StockPick) {
   const { assets, transactions } = useContext(StockContext);
   const [ticker, setTicker] = useState(tickers[0]);
   const [account, setAccount] = useState(accountId ?? "all");
-  const [range, setRange] = useState<Range>("trades");
+  const [range, setRange] = useState<Range>(firstRange);
   const [activeDate, setActiveDate] = useState<string | null>(null);
   const [prices, setPrices] = useState<StockPrice[] | null>(null);
+  const [figures, setFigures] = useState<StockFigures | null>(null);
   const [error, setError] = useState("");
   const chartRef = useRef<HTMLDivElement | null>(null);
 
@@ -105,8 +106,12 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
   useEffect(() => {
     let isCurrent = true;
     setError("");
-    fetchStockPrices(ticker)
-      .then((result) => isCurrent && setPrices(result))
+    fetchStockDetail(ticker)
+      .then((result) => {
+        if (!isCurrent) return;
+        setPrices(result.prices);
+        setFigures(result.figures);
+      })
       .catch((reason) => isCurrent && setError(reason instanceof Error ? reason.message : "시세를 불러오지 못했습니다."));
     return () => {
       isCurrent = false;
@@ -128,6 +133,7 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
 
   // Once everything is sold, how it was sold matters instead of what is held.
   const sold = quantity === 0 && trades.some((trade) => trade.transactionType === "sell") ? saleTotals(trades.filter((trade) => trade.transactionType === "sell")) : null;
+  const isMine = quantity > 0 || allTrades.length > 0;
   const averageSale = sold && sold.quantity > 0 ? sold.proceedsNative / sold.quantity : null;
 
   const ticks = timelineChartYAxisTicks([
@@ -169,12 +175,13 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
       {tickers.length > 1 && (
         <Segmented label="주식 종류" options={Object.fromEntries(tickers.map((item) => [item, item]))} value={ticker} onChange={(value) => {
           setPrices(null);
+          setFigures(null);
           setActiveDate(null);
           setAccount("all");
           setTicker(value);
         }} />
       )}
-      <dl className="stockFigures">
+      <dl className={isMine ? "stockFigures" : "stockFigures two"}>
         <div>
           <dt>현재가</dt>
           <dd>
@@ -182,7 +189,7 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
             {latestPrice !== null && averageSale !== null && <small> 판 뒤 {formatSignedPercent((latestPrice / averageSale - 1) * 100)}</small>}
           </dd>
         </div>
-        {sold ? (
+        {!isMine ? null : sold ? (
           <>
             <div>
               <dt>평균 매도가</dt>
@@ -211,7 +218,30 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
             </div>
           </>
         )}
+        {figures?.marketCap && (
+          <>
+            <div>
+              <dt>시가총액</dt>
+              <dd>{figures.marketCap}</dd>
+            </div>
+            <div>
+              <dt>PER</dt>
+              <dd>
+                {figures.per ?? "-"}
+                <small>최근 1년 이익</small>
+              </dd>
+            </div>
+            <div>
+              <dt>예상 PER</dt>
+              <dd>
+                {figures.forwardPer ?? "-"}
+                <small>{figures.forwardYear ?? "전망 없음"}</small>
+              </dd>
+            </div>
+          </>
+        )}
       </dl>
+      {figures?.marketCap && <small>지표는 네이버 증권과 나스닥 자료라, 위 종가로 계산한 값과 조금 다를 수 있습니다.</small>}
       <Segmented label="시세 기간" options={rangeLabels} value={range} onChange={(value) => setRange(value as Range)} />
       {accounts.length > 1 && (
         <Selector
@@ -271,7 +301,7 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
               <span key={point.date}>{formatDisplayDate(point.date)}</span>
             ))}
           </div>
-          <div className="chartLegend">
+          {isMine && <div className="chartLegend">
             {(["buy", "sell"] as const).map((side) => (
               <span key={side}>
                 <TradeSymbol side={side} /> {sideLabels[side]} {trades.filter((trade) => trade.transactionType === side).length}건
@@ -285,7 +315,7 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
                 평균 매수가
               </span>
             )}
-          </div>
+          </div>}
           <p className="stockReadout">
             <strong>
               {formatDisplayDate(active.date)} 종가 {money(active.price)}
@@ -308,7 +338,7 @@ export function StockChart({ name, tickers, accountId }: StockPick) {
           <TradeRows trades={trades} latestPrice={latestPrice} onSelect={selectTrade} />
         </section>
       )}
-      {prices !== null && trades.length === 0 && <span className="emptyText">기록된 매매가 없습니다.</span>}
+      {isMine && prices !== null && trades.length === 0 && <span className="emptyText">기록된 매매가 없습니다.</span>}
     </div>
   );
 }

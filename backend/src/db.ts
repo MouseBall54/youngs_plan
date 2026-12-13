@@ -21,6 +21,8 @@ import type {
   SimulationAvailability,
   SimulationIncome,
   SimulationIncomeType,
+  ThemeReport,
+  ThemeReportPayload,
   TransactionType
 } from "./types.js";
 import { koreanDateString } from "./date.js";
@@ -2592,4 +2594,18 @@ function estimateAssetNativeCost(asset: AssetValuation) {
   }
 
   return estimateAssetNativeValue(asset);
+}
+
+/** Newest first. */
+export async function listThemeReports(): Promise<ThemeReport[]> {
+  const result = await pool.query<ThemeReport>(`SELECT week::text AS "week", payload, created_at AS "createdAt" FROM theme_reports ORDER BY week DESC`);
+  return result.rows;
+}
+
+export async function hasThemeReport(week: string): Promise<boolean> {
+  return (await pool.query("SELECT 1 FROM theme_reports WHERE week = $1", [week])).rows.length > 0;
+}
+
+export async function saveThemeReport(week: string, payload: ThemeReportPayload): Promise<void> {
+  await pool.query("INSERT INTO theme_reports (week, payload) VALUES ($1, $2::jsonb) ON CONFLICT (week) DO NOTHING", [week, JSON.stringify(payload)]);
 }

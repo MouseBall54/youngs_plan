@@ -1,4 +1,4 @@
-import type { AssetMarket, AssetWithAccount, PriceSource, TickerSearchResult } from "./types.js";
+import type { AssetMarket, AssetWithAccount, PriceSource, StockFigures, TickerSearchResult } from "./types.js";
 
 export type MarketQuote = {
   price: number;
@@ -203,6 +203,71 @@ export async function fetchHistoricalQuotes(
   }
 
   return rows.filter((quote) => quote.date >= startDate && quote.date <= endDate);
+}
+
+/** Closes of any ticker, also one that was never held. */
+export function fetchTickerHistory(ticker: string, startDate: string, endDate: string) {
+  return fetchHistoricalQuotes({ ticker, market: inferMarket(ticker), currency: inferCurrency(ticker) ?? "USD" }, startDate, endDate);
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error(`종목 지표 조회 실패 (${response.status})`);
+  return (await response.json()) as T;
+}
+
+type NaverItems = Array<{ code: string; value: string }>;
+type NaverAnnual = { financeInfo?: { trTitleList?: Array<{ title: string; isConsensus: string }> } | null };
+type NasdaqForecast = { data?: { yearlyForecast?: { rows?: Array<{ fiscalEnd: string; consensusEPSForecast: number }> | null } | null } | null };
+
+/** Market cap and price-earnings ratios. Naver has both markets but expected earnings only for Korea; Nasdaq has those for the US. */
+export async function fetchStockFigures(ticker: string): Promise<StockFigures | null> {
+  const symbol = ticker.toUpperCase();
+  const korean = /^(\w{6})\.K[SQ]$/.exec(symbol);
+  if (korean) {
+    const base = `https://m.stock.naver.com/api/stock/${korean[1]}`;
+    const [body, annual] = await Promise.all([fetchJson<{ totalInfos?: NaverItems }>(`${base}/integration`), fetchJson<NaverAnnual>(`${base}/finance/annual`).catch(() => null)]);
+    return parseKoreanFigures(body.totalInfos ?? [], annual);
+  }
+  if (inferMarket(symbol) !== "us") return null;
+
+  // Naver adds the exchange to some US codes (AVGO.O), which only its search knows.
+  const found = await fetchJson<{ items?: Array<{ code: string; nationCode: string; reutersCode: string }> }>(`https://ac.stock.naver.com/ac?q=${encodeURIComponent(symbol.replace("-", "."))}&target=stock`);
+  const code = found.items?.find((item) => item.nationCode === "USA" && item.code.replace(/[. ]/, "-") === symbol)?.reutersCode;
+  if (!code) return null;
+  const [body, forecast] = await Promise.all([
+    fetchJson<{ closePrice?: string; stockItemTotalInfos?: NaverItems }>(`https://api.stock.naver.com/stock/${encodeURIComponent(code)}/basic`),
+    fetchJson<NasdaqForecast>(`https://api.nasdaq.com/api/analyst/${encodeURIComponent(symbol.replace("-", "."))}/earnings-forecast`).catch(() => null)
+  ]);
+  return parseUsFigures(body.stockItemTotalInfos ?? [], body.closePrice ?? "", forecast);
+}
+
+const figure = (items: NaverItems, code: string) => {
+  const value = items.find((item) => item.code === code)?.value;
+  return value && /\d/.test(value) ? value : null;
+};
+
+export function parseKoreanFigures(items: NaverItems, annual: NaverAnnual | null): StockFigures {
+  const marketCap = figure(items, "marketValue");
+  const year = annual?.financeInfo?.trTitleList?.find((item) => item.isConsensus === "Y")?.title.match(/^(\d{4})\.(\d{2})/);
+  const forwardPer = figure(items, "cnsPer");
+  return { marketCap: marketCap && `${marketCap}원`, per: figure(items, "per"), forwardPer, forwardYear: forwardPer && year ? `${year[1]}년 ${Number(year[2])}월 결산` : null };
+}
+
+const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function parseUsFigures(items: NaverItems, closePrice: string, forecast: NasdaqForecast | null): StockFigures {
+  const price = Number(closePrice.replaceAll(",", ""));
+  // The first row is the fiscal year whose results are not out yet.
+  const next = forecast?.data?.yearlyForecast?.rows?.[0];
+  const [month, year] = next?.fiscalEnd.split(" ") ?? [];
+  const hasForward = next !== undefined && next.consensusEPSForecast > 0 && price > 0;
+  return {
+    marketCap: figure(items, "marketValue")?.replace("USD", "달러") ?? null,
+    per: figure(items, "per"),
+    forwardPer: hasForward ? `${(price / next.consensusEPSForecast).toFixed(2)}배` : null,
+    forwardYear: hasForward ? `${year}년 ${monthNames.indexOf(month) + 1}월 결산` : null
+  };
 }
 
 export async function fetchUsdKrwHistory(startDate: string, endDate: string): Promise<HistoricalFxQuote[]> {

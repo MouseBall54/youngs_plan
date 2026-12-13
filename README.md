@@ -62,6 +62,22 @@ DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/DB_NAME
 
 Do not use the existing `MacroX` database as the default for this app. Any old `asset_accounts` or `asset_items` tables in `MacroX` are legacy test data and are not part of the app setup.
 
+## Weekly Themes
+
+`npm run report:weekly` has Claude Code read the web and stores market themes and five stocks in `theme_reports`. It sends no asset data, allows only web search and page reading, and skips a week that already has a report. It needs a logged-in `claude` command and uses that plan's allowance.
+
+To run it every Monday at 07:00, or at the next login when the computer was off:
+
+```bash
+npm run db:schema
+mkdir -p ~/.config/systemd/user && cp scripts/systemd/* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now youngs-plan-report.timer
+journalctl --user -u youngs-plan-report   # what happened last time
+```
+
+The service expects this repository at `~/Git/youngs_plan`.
+
 ## Core Workflow
 
 1. Add accounts such as brokerage, bank, real estate, or bond accounts.
@@ -78,7 +94,7 @@ Do not use the existing `MacroX` database as the default for this app. Any old `
 Use the bottom tabs:
 
 - `요약` - total and its trend by day or month, for everything or one asset type picked in the list below it, causes of change, allocation, cash availability, and gains; each opens its details.
-- `인사이트` - the year 2026 in cards (world, own result against indexes and averages, what went well or not, 2027), a calendar of issue days from January 2026 to December 2027 (rate decisions, US data, market shocks, closures, own trades and maturities), capital gains tax on US stocks by person (the first word of the account name) and what selling at a loss would save, best and worst holdings, and monthly trades.
+- `인사이트` - market themes and five stocks written every Monday (see Weekly Themes; each opens a three-year chart with market cap, PER and expected PER), the year 2026 in cards (world, own result against indexes and averages, what went well or not, 2027), a calendar of issue days from January 2026 to December 2027 (rate decisions, US data, market shocks, closures, own trades and maturities), capital gains tax on US stocks by person (the first word of the account name) and what selling at a loss would save, best and worst holdings, and monthly trades.
 - `자산` - create, edit, or delete assets; a chart of value against cost with buys, sales and dividends, for all stocks or one.
 - `계좌` - create, edit, or delete accounts. Deleting an account also deletes connected assets.
 

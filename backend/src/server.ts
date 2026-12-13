@@ -29,6 +29,7 @@ import {
   listTickerAssets,
   listTickerAssetsForHistory,
   listAssetValueHistory,
+  listThemeReports,
   listTransactions,
   markAssetPriceError,
   processMaturedBonds,
@@ -47,7 +48,7 @@ import {
 } from "./db.js";
 import { koreanDateString } from "./date.js";
 import { validationMessage } from "./validation.js";
-import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchUsdBaseRates, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
+import { historyFetchStart, fetchHistoricalQuotes, fetchLatestQuote, fetchStockFigures, fetchTickerHistory, fetchUsdBaseRates, fetchUsdKrwHistory, fetchUsdKrwRate, searchTickers } from "./price.js";
 import { buildOverseasTax, type BaseRate } from "./overseasTax.js";
 import type { AssetType, AssetWithAccount, DashboardData } from "./types.js";
 import { buildYearReview, type BenchmarkCloses } from "./yearReview.js";
@@ -637,6 +638,14 @@ app.get("/api/review", async (req, res, next) => {
   }
 });
 
+app.get("/api/theme-reports", async (_req, res, next) => {
+  try {
+    res.json(await listThemeReports());
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/api/history", async (req, res, next) => {
   try {
     const targetDate = String(req.query.date ?? today());
@@ -805,6 +814,24 @@ app.post("/api/prices/history/refresh", async (req, res, next) => {
 app.get("/api/prices", async (req, res, next) => {
   try {
     res.json(await listTickerPrices(z.string().trim().min(1).parse(req.query.ticker)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/stocks/:ticker", async (req, res, next) => {
+  try {
+    const ticker = z.string().trim().toUpperCase().regex(/^[A-Z0-9.\-]{1,15}$/, "티커를 확인해주세요.").parse(req.params.ticker);
+    const [stored, fetched, figures] = await Promise.all([
+      listTickerPrices(ticker),
+      fetchTickerHistory(ticker, shiftDate(today(), -3 * 365 - 1), today()).catch(() => []),
+      fetchStockFigures(ticker).catch(() => null)
+    ]);
+    // Stored closes win, so the latest price here is the one the rest of the app uses.
+    const older = fetched.filter((item) => !stored.length || item.date < stored[0].date);
+    const prices = [...older.map(({ date, price, currency }) => ({ date, price, currency })), ...stored];
+    if (!prices.length) throw new Error("시세를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.");
+    res.json({ prices, figures });
   } catch (error) {
     next(error);
   }

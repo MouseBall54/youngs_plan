@@ -10,6 +10,7 @@
     "dev": "concurrently -k \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "db:create": "node scripts/create-db.mjs",
     "db:schema": "node scripts/apply-schema.mjs",
+    "report:weekly": "npm run report:weekly -w backend",
     "build": "npm run build -w backend && npm run build -w frontend",
     "test": "npm run test -w backend && npm run test -w frontend",
     "lint": "npm run lint -w backend && npm run lint -w frontend"

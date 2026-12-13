@@ -15,6 +15,7 @@ import { IssueCalendarPanel } from "./IssueCalendarPanel";
 import { StockButton } from "./StockChart";
 import { OverseasTaxPanel } from "./OverseasTaxPanel";
 import { PanelTitle, Segmented } from "./ui";
+import { ThemeReportPanel } from "./ThemeReportPanel";
 import { YearReviewPanel } from "./YearReviewPanel";
 import {
   buildTransactionFlow,
@@ -49,6 +50,7 @@ export function ComparisonDashboardView({
 
   return (
     <section className="insightDashboard">
+      <ThemeReportPanel />
       <YearReviewPanel summary={summary} />
       <IssueCalendarPanel summary={summary} transactions={transactions} />
       <OverseasTaxPanel summary={summary} />
@@ -145,7 +147,7 @@ function PerformanceList({ rows, emptyText }: { rows: PerformanceRow[]; emptyTex
   return (
     <div className="performanceList">
       {rows.map((row) => (
-        <StockButton className="performanceRow" key={row.key} name={row.label} tickers={row.tickers} accountId={row.accountId}>
+        <StockButton className="performanceRow" key={row.key} name={row.label} tickers={row.tickers} accountId={row.accountId} range="3y">
           <span>
             <strong>{row.label}</strong>
             <small>

@@ -346,3 +346,38 @@ export type YearReview = {
     maturities: Array<{ name: string; date: string; valueKrw: number }>;
   };
 };
+
+export type ThemePick = {
+  name: string;
+  ticker: string;
+  market: "domestic" | "us";
+  theme: string;
+  reason: string;
+  evidence: string;
+  risk: string;
+  exitSign: string;
+  /** Last close when the report was written. */
+  price: number;
+  currency: string;
+};
+
+export type ThemeReportPayload = {
+  headline: string;
+  themes: Array<{ title: string; why: string; risk: string }>;
+  picks: ThemePick[];
+  sources: Array<{ name: string; url: string }>;
+};
+
+/** One report a week, filed under its Monday. */
+export type ThemeReport = { week: string; createdAt: string; payload: ThemeReportPayload };
+
+/** Figures as the market sites write them. Null when there is none, as for funds and companies at a loss. */
+export type StockFigures = {
+  marketCap: string | null;
+  per: string | null;
+  /** On the earnings analysts expect for the fiscal year in forwardYear. */
+  forwardPer: string | null;
+  forwardYear: string | null;
+};
+
+export type StockDetail = { prices: Array<{ date: string; price: number; currency: string }>; figures: StockFigures | null };

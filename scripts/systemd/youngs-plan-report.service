@@ -1,0 +1,14 @@
+[Unit]
+Description=Write this week's market themes for Young's Plan
+StartLimitIntervalSec=12h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Git/youngs_plan
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/npm run report:weekly
+TimeoutStartSec=45min
+# The network may still be down after waking up. A finished week is skipped, so trying again is safe.
+Restart=on-failure
+RestartSec=15min

@@ -1,0 +1,10 @@
+[Unit]
+Description=Young's Plan market themes every Monday morning
+
+[Timer]
+OnCalendar=Mon 07:00
+# Catches up when the computer was off on Monday.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

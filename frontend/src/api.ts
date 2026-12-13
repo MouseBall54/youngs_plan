@@ -12,8 +12,10 @@ import type {
   PriceRefreshResponse,
   SimulationIncome,
   SimulationIncomeInput,
+  StockDetail,
   StockPrice,
   Summary,
+  ThemeReport,
   TickerSearchResponse,
   YearReview
 } from "./types";
@@ -45,6 +47,14 @@ export async function fetchOverseasTax(year: string): Promise<OverseasTax> {
 
 export async function fetchYearReview(year: number): Promise<YearReview> {
   return request(`/api/review?year=${year}`);
+}
+
+export async function fetchThemeReports(): Promise<ThemeReport[]> {
+  return request("/api/theme-reports");
+}
+
+export async function fetchStockDetail(ticker: string): Promise<StockDetail> {
+  return request(`/api/stocks/${encodeURIComponent(ticker)}`);
 }
 
 export async function fetchStockPrices(ticker: string): Promise<StockPrice[]> {
