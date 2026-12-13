@@ -18,7 +18,7 @@ npm run dev
 ```
 
 The backend defaults to `http://localhost:4000`; the frontend defaults to `http://localhost:5173`.
-With `VITE_API_BASE=auto`, the frontend calls port `4000` on the same host used to open the page. This supports both `localhost` on the PC and `http://192.168.0.4:5173` from a phone on the same network.
+With `VITE_API_BASE=auto`, the frontend calls the API on its own port and Vite passes it on to the backend. One port is enough for `localhost` on the PC, `http://192.168.0.4:5173` from a phone on the same network, or a port forwarded by VS Code.
 
 `npm run dev` first stops stale dev processes from this repository on ports `4000`, `5173`, and old fallback `5174`. Vite also uses a strict `5173` port so the phone URL stays stable.
 

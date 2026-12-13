@@ -17,10 +17,7 @@ import type {
 } from "./types";
 
 const configuredApiBase = import.meta.env.VITE_API_BASE;
-const apiBase =
-  configuredApiBase && configuredApiBase !== "auto"
-    ? configuredApiBase
-    : `${window.location.protocol}//${window.location.hostname}:4000`;
+const apiBase = configuredApiBase && configuredApiBase !== "auto" ? configuredApiBase : "";
 
 export class CashShortageError extends Error {}
 
