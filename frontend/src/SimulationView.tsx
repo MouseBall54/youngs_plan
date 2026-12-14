@@ -495,7 +495,7 @@ function SimulationTable({
                 <div className="mobileSummaryCardHeader">
                   <strong>{formatDisplayDate(point.date)}</strong>
                   <span className={gainClass(deltaKrw)}>
-                    {deltaKrw === 0 ? "시작값" : `변동 ${compactSignedKrw(deltaKrw)}`}
+                    {!previousPoint ? "시작값" : deltaKrw === 0 ? "변동 없음" : `변동 ${compactSignedKrw(deltaKrw)}`}
                   </span>
                 </div>
                 <div className="mobileSummaryPrimary">

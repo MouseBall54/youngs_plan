@@ -94,7 +94,7 @@ function reviewCards(review: YearReview): Card[] {
           <p className="reviewLead">{reviewHeadline(review)}</p>
           <Rows
             rows={[
-              { label: "금융자산 수익률", value: signedRate(review.rate), gain: review.rate },
+              { label: "올해 금융자산 수익률", value: signedRate(review.rate), gain: review.rate },
               ...review.benchmarks.filter((item) => item.key === "sp500" || item.key === "kospi").map((item) => ({ label: `${item.name} (원화)`, value: signedRate(item.krwRate), gain: item.krwRate })),
               { label: "올해 새로 넣은 돈", value: `${compactSignedKrw(review.flowKrw)}원` }
             ]}

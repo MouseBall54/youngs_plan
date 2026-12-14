@@ -273,7 +273,7 @@ export function OverviewView({
       </section>
 
       <section className="panel overviewCard">
-        <CardHeader title="누적 손익" detail={investmentRate === null ? undefined : `투자 수익률 ${formatSignedPercent(investmentRate)}`} onOpen={() => open("income")} />
+        <CardHeader title="누적 손익" detail={investmentRate === null ? undefined : `보유 종목 ${formatSignedPercent(investmentRate)}`} onOpen={() => open("income")} />
         <strong className={`cardFigure ${isNative ? "" : gainClass(summary.totalIncomeKrw)}`}>
           {isNative ? <CurrencyAmount amounts={addAmounts(totalIncome.rows.map((row) => row.native?.amounts ?? {}))} signed /> : formatSignedKrw(summary.totalIncomeKrw)}
         </strong>
@@ -439,7 +439,7 @@ function ChangeCauses({ change }: { change: HistoryChange }) {
           </div>
         ))}
         <div className="changeProfit">
-          <dt>투자 손익</dt>
+          <dt>이 기간 투자 손익</dt>
           <dd className={gainClass(change.profitKrw)}>
             {compactSignedKrw(change.profitKrw)} <small>{formatSignedPercent(change.profitRate)}</small>
           </dd>

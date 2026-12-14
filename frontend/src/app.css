@@ -281,7 +281,6 @@ dd {
 
 /* Rows inside a section are separated by lines, not by more cards. */
 .assetItem,
-.transactionItem,
 .accountItem,
 .simulationIncomeItem,
 .simulationAssumptionRow,
@@ -301,12 +300,11 @@ dd {
   border-top: 1px solid var(--color-border);
 }
 
-:is(.assetItem, .transactionItem, .accountItem, .simulationIncomeItem, .mobileSummaryCard, .performanceRow, .cashFlowMonthRow, .allocationBreakdownItem):first-child {
+:is(.assetItem, .accountItem, .simulationIncomeItem, .mobileSummaryCard, .performanceRow, .cashFlowMonthRow, .allocationBreakdownItem):first-child {
   border-top: 0;
 }
 
 /* Name and description on the left, amount on the right. */
-.transactionItem,
 .simulationIncomeItem,
 .simulationAssumptionRow,
 .simulationAssumptionGroup summary,
@@ -332,20 +330,20 @@ dd {
   gap: 4px 12px;
 }
 
-:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow) > div:first-child,
+:is(.simulationIncomeItem, .simulationAssumptionRow) > div:first-child,
 :is(.simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem) > span:first-child,
 .metricDetailHeader > div:first-child {
   min-width: 0;
   flex: 1 1 auto;
 }
 
-:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem, .cashFlowInsight)
+:is(.simulationIncomeItem, .simulationAssumptionRow, .simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem, .cashFlowInsight)
   :is(strong, span, small, em, b) {
   display: block;
   overflow-wrap: anywhere;
 }
 
-:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .cashFlowInsight)
+:is(.simulationIncomeItem, .simulationAssumptionRow, .cashFlowInsight)
   > div
   > span,
 :is(.cashFlowInsight) > span {
@@ -353,7 +351,6 @@ dd {
   font-size: var(--font-size-sm);
 }
 
-.transactionAmount,
 .metricDetailItem > div,
 :is(.performanceRow, .cashFlowReportItem) > span:last-child,
 .allocationDetailRow > span:last-child {
@@ -374,7 +371,11 @@ small.negative {
   color: var(--color-loss);
 }
 
-.rowActions,
+.simulationIncomeItem > b {
+  flex: none;
+  white-space: nowrap;
+}
+
 .simulationIncomeActions {
   display: flex;
   flex: 0 0 auto;
@@ -1566,8 +1567,7 @@ small.negative {
   scroll-margin-top: 72px;
 }
 
-.errorText,
-.transactionItem .transactionWarningBadge {
+.errorText {
   color: var(--color-text-error);
 }
 
@@ -1593,10 +1593,6 @@ small.negative {
 .accountForm > button,
 .assetForm > button {
   width: 100%;
-}
-
-.transactionAmount > small {
-  white-space: nowrap;
 }
 
 /* ---------- Forms ---------- */
@@ -2023,17 +2019,6 @@ button[aria-label="달력 열기"]::after {
     grid-column: 1 / -1;
   }
 
-  .transactionItem {
-    flex-wrap: wrap;
-  }
-
-  .transactionItem > div:first-child {
-    flex: 1 1 50%;
-  }
-
-  .transactionItem .rowActions {
-    width: 100%;
-  }
 }
 
 /* Tapping the field itself opens the phone's date picker. */
