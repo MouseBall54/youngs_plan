@@ -218,6 +218,21 @@ dd {
   font-weight: var(--font-weight-semibold);
 }
 
+/* An action among the places to go, so it looks like a button. */
+.bottomNav .navAdd {
+  color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bottomNav .navAdd svg {
+  width: 40px;
+  height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-background-surface);
+}
+
 .bottomNav svg {
   width: 20px;
   height: 20px;
@@ -530,7 +545,6 @@ small.negative {
 .cashFlowMonthHead > span,
 .cashFlowMonthNet,
 .cashFlowReportSummary span,
-.simulationFormPanelHeader span,
 .simulationFormPreview span {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
@@ -892,10 +906,24 @@ small.negative {
   line-height: 1.3;
 }
 
+/* One row that slides sideways, so the figures start higher on a phone. */
 .scopeControl {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 12px;
+  display: flex;
+  gap: 4px;
+  margin: 0 -20px 12px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.scopeControl > * {
+  flex: none;
+}
+
+.scopeControl > i {
+  width: 1px;
+  margin: 10px 4px;
+  background: var(--color-border-emphasized);
 }
 
 .scopeControl [aria-pressed] {
@@ -907,10 +935,16 @@ small.negative {
   color: var(--color-accent);
 }
 
-.scopeControl > [role="group"] {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.viewSwitch {
+  margin-bottom: 8px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .currencySplitBar,
@@ -1428,23 +1462,8 @@ small.negative {
   font-size: var(--font-size-lg);
 }
 
-.insightDashboard {
-  display: grid;
-  gap: 12px;
-}
-
-.insightGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
 .insightPanel {
   margin: 0;
-}
-
-.insightPanel.wide {
-  grid-column: 1 / -1;
 }
 
 .insightPanelTitle {
@@ -1468,20 +1487,6 @@ small.negative {
 :is(.cashFlowInsight).warning {
   padding-left: 12px;
   border-left: 3px solid var(--color-text-warning);
-}
-
-.cashFlowPanel > summary {
-  min-height: 44px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.cashFlowPanel > summary::-webkit-details-marker {
-  display: none;
-}
-
-.cashFlowPanel > summary h2::after {
-  content: " ›";
 }
 
 .cashFlowMonthRow {
@@ -1554,17 +1559,6 @@ small.negative {
   gap: 8px;
   padding: 8px 0;
   background: var(--color-background-surface);
-}
-
-/* The filters would cover the form while it is open. */
-.assetWorkspace:has(.tradeEntryPanel) .assetToolbar {
-  position: static;
-}
-
-.tradeEntryPanel {
-  margin: 8px 0 16px;
-  border: 1px solid var(--color-accent);
-  scroll-margin-top: 72px;
 }
 
 .errorText {
@@ -1678,7 +1672,7 @@ button[aria-label="달력 열기"]::after {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.simulationForm > :is(.simulationFormPreview, .simulationFormActions, .formError) {
+.simulationForm > :is(.simulationFormPreview, button, .formError) {
   grid-column: 1 / -1;
 }
 
@@ -1711,10 +1705,6 @@ button[aria-label="달력 열기"]::after {
   display: block;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
-}
-
-.tradeEntryPanel > .assetForm {
-  margin-top: 16px;
 }
 
 /* Price and quantity side by side, on a phone too. */
@@ -1776,12 +1766,6 @@ button[aria-label="달력 열기"]::after {
 
 .simulationFormPreview > * {
   display: block;
-}
-
-.simulationFormActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .simulationIncomeToolbar {
@@ -1916,20 +1900,6 @@ button[aria-label="달력 열기"]::after {
   background: var(--color-accent-muted);
 }
 
-.simulationFormPanel {
-  margin-top: 12px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border-emphasized);
-}
-
-.simulationFormPanelHeader {
-  margin-bottom: 12px;
-}
-
-.simulationFormPanelHeader > * {
-  display: block;
-}
-
 /* ---------- Small screens ---------- */
 
 @media (max-width: 760px) {
@@ -1942,7 +1912,8 @@ button[aria-label="달력 열기"]::after {
     padding-inline: 10px;
   }
 
-  .appHeader {
+  .appHeader,
+  .scopeControl {
     margin-inline: -10px;
     padding-inline: 10px;
   }
@@ -1987,7 +1958,6 @@ button[aria-label="달력 열기"]::after {
 
   .overview,
   .allocationAnalysis,
-  .insightGrid,
   .transactionFilters {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2081,6 +2051,23 @@ button[aria-label="달력 열기"]::after {
   padding-top: 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.formDialog .dialogBody {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  flex: 1 1 auto;
+  padding-bottom: 0;
+}
+
+/* Saving stays in reach however long the form is. */
+.formDialog form > button[type="submit"] {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  width: 100%;
+  box-shadow: 0 0 0 12px var(--color-background-surface);
 }
 
 .stockChart {

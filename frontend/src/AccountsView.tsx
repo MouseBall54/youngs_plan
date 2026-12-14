@@ -1,15 +1,17 @@
-import { FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Archive, Pencil, Plus, Trash2 } from "lucide-react";
 import type { FieldErrors } from "./assetFormState";
-import { formatNativeAmount } from "./assetRows";
-import { CashFlowForm, type CashFlowKind } from "./CashFlowForm";
-import { formatDisplayDate, formatKrw, formatUsd, nativeTransactionAmount, transactionLabel } from "./format";
+import { AppDialog } from "./AppDialog";
+import { assetTickers, formatNativeAmount } from "./assetRows";
+import type { CashFlowKind } from "./CashFlowForm";
+import { formatDisplayDate, formatKrw, formatQuantity, formatSignedPercent, formatUsd, gainClass, isFixedType, nativeTransactionAmount, transactionLabel } from "./format";
 import { type AccountForm, accountIconOptionFor, accountIconOptions, type AccountCashSummary } from "./model";
-import type { Account, AssetTransaction } from "./types";
+import { StockButton } from "./StockChart";
+import type { Account, AssetTransaction, AssetValuation } from "./types";
 import { DateField, errorStatus, FormError } from "./ui";
 
 export function AccountsView({
@@ -20,11 +22,11 @@ export function AccountsView({
   isFormOpen,
   editingAccountId,
   isSaving,
-  accountAssetCounts,
+  positions,
   accountValueById,
   accountCashById,
   transactions,
-  onCashSaved,
+  onCash,
   onDeleteTransaction,
   onFormChange,
   onAdd,
@@ -41,11 +43,12 @@ export function AccountsView({
   isFormOpen: boolean;
   editingAccountId: string | null;
   isSaving: boolean;
-  accountAssetCounts: Map<string, number>;
+  /** One row per stock and account. */
+  positions: AssetValuation[];
   accountValueById: Map<string, number>;
   accountCashById: Map<string, AccountCashSummary>;
   transactions: AssetTransaction[];
-  onCashSaved: (message: string) => void;
+  onCash: (kind?: CashFlowKind, accountId?: string) => void;
   onDeleteTransaction: (transaction: AssetTransaction) => void;
   onFormChange: (form: AccountForm) => void;
   onAdd: () => void;
@@ -57,14 +60,6 @@ export function AccountsView({
 }) {
   const sortedAccounts = [...openAccounts].sort((a, b) => (accountValueById.get(b.id) ?? 0) - (accountValueById.get(a.id) ?? 0));
   const restrictedAccountCount = openAccounts.filter((account) => account.liquidityRestricted).length;
-  const [cashEntry, setCashEntry] = useState<{ kind: CashFlowKind; accountId: string } | null>(null);
-  const isCashDirtyRef = useRef(false);
-
-  function changeCashEntry(next: typeof cashEntry) {
-    if (cashEntry && isCashDirtyRef.current && !window.confirm("입력하던 내용이 사라집니다. 계속할까요?")) return;
-    isCashDirtyRef.current = false;
-    setCashEntry(next);
-  }
 
   return (
     <section className="panel accountListPanel">
@@ -73,45 +68,18 @@ export function AccountsView({
           <h2>계좌 목록</h2>
           <span>{openAccounts.length.toLocaleString("ko-KR")}개 계좌 · 제한 {restrictedAccountCount.toLocaleString("ko-KR")}개</span>
         </div>
-        <Button label="입출금" variant="secondary" onClick={() => changeCashEntry({ kind: "deposit", accountId: "" })} />
+        <Button label="입출금" variant="secondary" onClick={() => onCash()} />
         <Button label="계좌 등록" variant="primary" icon={<Plus size={17} />} onClick={onAdd} />
       </div>
-      {cashEntry && (
-        <CashEntryPanel key={`${cashEntry.accountId}-${cashEntry.kind}`} onClose={() => changeCashEntry(null)}>
-          <CashFlowForm
-            accounts={openAccounts}
-            cashByAccount={accountCashById}
-            initialKind={cashEntry.kind}
-            initialAccountId={cashEntry.accountId}
-            onDirty={(isDirty) => {
-              isCashDirtyRef.current = isDirty;
-            }}
-            onSaved={(message) => {
-              isCashDirtyRef.current = false;
-              setCashEntry(null);
-              onCashSaved(message);
-            }}
-          />
-        </CashEntryPanel>
-      )}
-      {isFormOpen && (
-        <AccountFormPanel
-          key={editingAccountId ?? "new"}
-          form={form}
-          errors={errors}
-          isEditing={editingAccountId !== null}
-          isSaving={isSaving}
-          onFormChange={onFormChange}
-          onClose={onCloseForm}
-          onSubmit={onSubmit}
-        />
-      )}
+      <AppDialog isForm isOpen={isFormOpen} onClose={onCloseForm} title={editingAccountId ? "계좌 수정" : "계좌 등록"}>
+        <AccountFormFields form={form} errors={errors} isEditing={editingAccountId !== null} isSaving={isSaving} onFormChange={onFormChange} onSubmit={onSubmit} />
+      </AppDialog>
       <div className="accountList">
         {openAccounts.length === 0 ? (
           <span className="emptyText">등록된 계좌 없음</span>
         ) : (
           sortedAccounts.map((account) => {
-            const accountAssetCount = accountAssetCounts.get(account.id) ?? 0;
+            const held = positions.filter((item) => item.accountId === account.id && item.type !== "cash").sort((a, b) => b.valueKrw - a.valueKrw);
             const accountValueKrw = accountValueById.get(account.id) ?? 0;
             const accountCash = accountCashById.get(account.id);
             const cashParts = [
@@ -139,12 +107,8 @@ export function AccountsView({
                     <small>{cashParts.length > 0 ? `현금 ${cashParts.join(" + ")}` : "현금 없음"}</small>
                   </span>
                 </summary>
-                <dl className="foldedRowDetails">
-                  <div>
-                    <dt>연결 자산</dt>
-                    <dd>{accountAssetCount.toLocaleString("ko-KR")}개</dd>
-                  </div>
-                  {account.liquidityRestricted && (
+                {account.liquidityRestricted && (
+                  <dl className="foldedRowDetails">
                     <div>
                       <dt>현금화 가능</dt>
                       <dd className="accountRestrictionBadge">
@@ -152,16 +116,28 @@ export function AccountsView({
                         {account.liquidityRestrictionReason ? ` · ${account.liquidityRestrictionReason}` : ""}
                       </dd>
                     </div>
-                  )}
-                </dl>
+                  </dl>
+                )}
+                {held.map((item) => (
+                  <StockButton className="performanceRow" key={item.id} name={item.name} tickers={assetTickers([item])} accountId={account.id}>
+                    <span>
+                      <strong>{item.name}</strong>
+                      {item.quantity !== null && !isFixedType(item.type) && <small>{formatQuantity(item.quantity)}주</small>}
+                    </span>
+                    <span>
+                      <b>{formatKrw(item.valueKrw)}</b>
+                      <small className={gainClass(item.gainKrw)}>{formatSignedPercent(item.gainRate)}</small>
+                    </span>
+                  </StockButton>
+                ))}
                 <div className="foldedRowActions">
-                  <Button label={`${account.name} 입금`} variant="secondary" onClick={() => changeCashEntry({ kind: "deposit", accountId: account.id })}>
+                  <Button label={`${account.name} 입금`} variant="secondary" onClick={() => onCash("deposit", account.id)}>
                     입금
                   </Button>
-                  <Button label={`${account.name} 출금`} variant="secondary" onClick={() => changeCashEntry({ kind: "withdraw", accountId: account.id })}>
+                  <Button label={`${account.name} 출금`} variant="secondary" onClick={() => onCash("withdraw", account.id)}>
                     출금
                   </Button>
-                  <Button label={`${account.name} 이체`} variant="secondary" onClick={() => changeCashEntry({ kind: "transfer", accountId: account.id })}>
+                  <Button label={`${account.name} 이체`} variant="secondary" onClick={() => onCash("transfer", account.id)}>
                     이체
                   </Button>
                 </div>
@@ -267,36 +243,12 @@ function CashHistory({
   );
 }
 
-function CashEntryPanel({ children, onClose }: { children: ReactNode; onClose: () => void }) {
-  const panelRef = useRef<HTMLElement | null>(null);
-
-  // It can be opened from a row further down; with the account known, the amount is the first thing to type.
-  useEffect(() => {
-    panelRef.current?.scrollIntoView({ block: "start" });
-    panelRef.current?.querySelector<HTMLElement>('[name="cashAmount"]')?.focus({ preventScroll: true });
-  }, []);
-
-  return (
-    <section className="panel tradeEntryPanel" ref={panelRef}>
-      <div className="sectionHeader">
-        <div>
-          <h2>입출금 기록</h2>
-          <span>입금, 출금, 이체, 환전을 실제 날짜로 기록합니다.</span>
-        </div>
-        <Button label="닫기" variant="secondary" onClick={onClose} />
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function AccountFormPanel({
+function AccountFormFields({
   form,
   errors,
   isEditing,
   isSaving,
   onFormChange,
-  onClose,
   onSubmit
 }: {
   form: AccountForm;
@@ -304,129 +256,114 @@ function AccountFormPanel({
   isEditing: boolean;
   isSaving: boolean;
   onFormChange: (form: AccountForm) => void;
-  onClose: () => void;
   onSubmit: (event: FormEvent) => void;
 }) {
-  const panelRef = useRef<HTMLElement | null>(null);
-
-  // Editing starts from a row further down, so bring the form into view.
-  useEffect(() => panelRef.current?.scrollIntoView({ block: "nearest" }), []);
-
   return (
-    <section className="panel tradeEntryPanel" ref={panelRef}>
-      <div className="sectionHeader">
-        <div>
-          <h2>{isEditing ? "계좌 수정" : "계좌 등록"}</h2>
-          <span>계좌명, 기관, 현금화 제한 조건을 저장합니다.</span>
-        </div>
-        <Button label="닫기" variant="secondary" onClick={onClose} />
-      </div>
-      <form className="accountForm" noValidate onSubmit={onSubmit}>
-        <div className="accountFormGrid">
-          <TextInput
-            label="계좌명"
-            status={errorStatus(errors.accountName)}
-            htmlName="accountName"
-            placeholder="계좌명"
-            value={form.name}
-            onChange={(value) => onFormChange({ ...form, name: value })}
-          />
-          <TextInput
-            label="기관"
-            htmlName="institution"
-            placeholder="기관"
-            value={form.institution}
-            onChange={(value) => onFormChange({ ...form, institution: value })}
-          />
-        </div>
-        <div className="accountCashEditor">
-          <TextInput
-            label="원화 현금"
-            status={errorStatus(errors.cashKrw)}
-            htmlName="cashKrw"
-            inputMode="decimal"
-            placeholder="0"
-            value={form.cashKrw}
-            onChange={(value) => onFormChange({ ...form, cashKrw: value })}
-          />
-          <TextInput
-            label="달러 현금"
-            status={errorStatus(errors.cashUsd)}
-            htmlName="cashUsd"
-            inputMode="decimal"
-            placeholder="0"
-            value={form.cashUsd}
-            onChange={(value) => onFormChange({ ...form, cashUsd: value })}
-          />
-        </div>
-        <div className="fieldGroup accountIconField">
-          <span>계좌 아이콘</span>
-          <div className="accountIconSelector" role="radiogroup" aria-label="계좌 아이콘">
-            {accountIconOptions.map((option) => {
-              const AccountIcon = option.Icon;
-              const isSelected = form.iconKey === option.key;
-
-              return (
-                <label
-                  className={isSelected ? "accountIconChoice selected" : "accountIconChoice"}
-                  key={option.key}
-                >
-                  <input
-                    type="radio"
-                    name="accountIconKey"
-                    value={option.key}
-                    checked={isSelected}
-                    onChange={() => onFormChange({ ...form, iconKey: option.key })}
-                  />
-                  <span className="accountIconPreview" aria-hidden="true">
-                    <AccountIcon />
-                  </span>
-                  <span>{option.label}</span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-        <div className="accountRestrictionEditor">
-          <CheckboxInput
-            label="현금화 제한"
-            htmlName="accountLiquidityRestricted"
-            value={form.liquidityRestricted}
-            onChange={(checked) =>
-                onFormChange({
-                  ...form,
-                  liquidityRestricted: checked,
-                  liquidityUnlockDate: checked ? form.liquidityUnlockDate : ""
-                })
-              }
-          />
-          {form.liquidityRestricted && (
-            <div className="accountRestrictionFields">
-              <DateField
-                label="해지 가능일"
-                error={errors.accountUnlockDate}
-                value={form.liquidityUnlockDate}
-                onChange={(value) => onFormChange({ ...form, liquidityUnlockDate: value })}
-              />
-              <TextInput
-                label="제한 사유"
-                htmlName="liquidityRestrictionReason"
-                placeholder="예: ISA, 연금"
-                value={form.liquidityRestrictionReason}
-                onChange={(value) => onFormChange({ ...form, liquidityRestrictionReason: value })}
-              />
-            </div>
-          )}
-        </div>
-        <FormError message={errors.accountForm} />
-        <Button
-          type="submit"
-          variant="primary"
-          isDisabled={isSaving}
-          icon={isEditing ? undefined : <Plus size={18} />}
-          label={isSaving ? "저장 중" : isEditing ? "계좌 수정 저장" : "계좌 추가"}
+    <form className="accountForm" noValidate onSubmit={onSubmit}>
+      <div className="accountFormGrid">
+        <TextInput
+          label="계좌명"
+          status={errorStatus(errors.accountName)}
+          htmlName="accountName"
+          placeholder="계좌명"
+          value={form.name}
+          onChange={(value) => onFormChange({ ...form, name: value })}
         />
-      </form>
-    </section>
+        <TextInput
+          label="기관"
+          htmlName="institution"
+          placeholder="기관"
+          value={form.institution}
+          onChange={(value) => onFormChange({ ...form, institution: value })}
+        />
+      </div>
+      <div className="accountCashEditor">
+        <TextInput
+          label="원화 현금"
+          status={errorStatus(errors.cashKrw)}
+          htmlName="cashKrw"
+          inputMode="decimal"
+          placeholder="0"
+          value={form.cashKrw}
+          onChange={(value) => onFormChange({ ...form, cashKrw: value })}
+        />
+        <TextInput
+          label="달러 현금"
+          status={errorStatus(errors.cashUsd)}
+          htmlName="cashUsd"
+          inputMode="decimal"
+          placeholder="0"
+          value={form.cashUsd}
+          onChange={(value) => onFormChange({ ...form, cashUsd: value })}
+        />
+      </div>
+      <div className="fieldGroup accountIconField">
+        <span>계좌 아이콘</span>
+        <div className="accountIconSelector" role="radiogroup" aria-label="계좌 아이콘">
+          {accountIconOptions.map((option) => {
+            const AccountIcon = option.Icon;
+            const isSelected = form.iconKey === option.key;
+
+            return (
+              <label
+                className={isSelected ? "accountIconChoice selected" : "accountIconChoice"}
+                key={option.key}
+              >
+                <input
+                  type="radio"
+                  name="accountIconKey"
+                  value={option.key}
+                  checked={isSelected}
+                  onChange={() => onFormChange({ ...form, iconKey: option.key })}
+                />
+                <span className="accountIconPreview" aria-hidden="true">
+                  <AccountIcon />
+                </span>
+                <span>{option.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+      <div className="accountRestrictionEditor">
+        <CheckboxInput
+          label="현금화 제한"
+          htmlName="accountLiquidityRestricted"
+          value={form.liquidityRestricted}
+          onChange={(checked) =>
+              onFormChange({
+                ...form,
+                liquidityRestricted: checked,
+                liquidityUnlockDate: checked ? form.liquidityUnlockDate : ""
+              })
+            }
+        />
+        {form.liquidityRestricted && (
+          <div className="accountRestrictionFields">
+            <DateField
+              label="해지 가능일"
+              error={errors.accountUnlockDate}
+              value={form.liquidityUnlockDate}
+              onChange={(value) => onFormChange({ ...form, liquidityUnlockDate: value })}
+            />
+            <TextInput
+              label="제한 사유"
+              htmlName="liquidityRestrictionReason"
+              placeholder="예: ISA, 연금"
+              value={form.liquidityRestrictionReason}
+              onChange={(value) => onFormChange({ ...form, liquidityRestrictionReason: value })}
+            />
+          </div>
+        )}
+      </div>
+      <FormError message={errors.accountForm} />
+      <Button
+        type="submit"
+        variant="primary"
+        isDisabled={isSaving}
+        icon={isEditing ? undefined : <Plus size={18} />}
+        label={isSaving ? "저장 중" : isEditing ? "계좌 수정 저장" : "계좌 추가"}
+      />
+    </form>
   );
 }

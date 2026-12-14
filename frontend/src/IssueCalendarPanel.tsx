@@ -6,7 +6,7 @@ import { formatNativeAmount } from "./assetRows";
 import { daysUntil, formatFxRate, formatKrw, maxDate, minDate, nativeTransactionAmount, today, transactionLabel } from "./format";
 import { buildIssues, firstIssueMonth, type IssueKind, issueKinds, issueSources, lastIssueMonth, monthDays, shiftMonth } from "./marketCalendar";
 import { StockButton } from "./StockChart";
-import type { AssetTransaction, Summary } from "./types";
+import type { AssetTransaction, AssetValuation } from "./types";
 import { PanelTitle } from "./ui";
 
 const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
@@ -17,10 +17,10 @@ const dotKinds = kinds.filter((kind) => kind !== "trade");
 const dayLabel = (date: string) => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일 (${weekdays[new Date(`${date}T00:00:00.000Z`).getUTCDay()]})`;
 
 /** A month of rate decisions, data, shocks, closures and the user's own dates. Tapping a day narrows the list to it. */
-export function IssueCalendarPanel({ summary, transactions }: { summary: Summary; transactions: AssetTransaction[] }) {
+export function IssueCalendarPanel({ assets, transactions }: { assets: AssetValuation[]; transactions: AssetTransaction[] }) {
   const [month, setMonth] = useState(thisMonth);
   const [day, setDay] = useState("");
-  const issues = useMemo(() => buildIssues(transactions, summary.assets), [transactions, summary.assets]);
+  const issues = useMemo(() => buildIssues(transactions, assets), [transactions, assets]);
   const inMonth = issues.filter((item) => item.date.startsWith(month));
   const shown = day ? inMonth.filter((item) => item.date === day) : inMonth;
 

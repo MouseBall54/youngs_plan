@@ -5,6 +5,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, CircleDollarSign, Pencil, Plus, Trash2 } from "lucide-react";
+import { AppDialog } from "./AppDialog";
 import { type FieldErrors, normalizeNumberFields } from "./assetFormState";
 import type { Account, SimulationAvailability, SimulationIncome, SimulationIncomeType } from "./types";
 import {
@@ -53,8 +54,7 @@ export function SimulationView({
   onEndDateChange,
   onMonthlyFormChange,
   onOneTimeFormChange,
-  onAddMonthlyIncome,
-  onAddOneTimeIncome,
+  onAddIncome,
   onCancelIncomeEdit,
   onEditIncome,
   onRemoveIncome
@@ -72,8 +72,8 @@ export function SimulationView({
   onEndDateChange: (dateValue: string) => void;
   onMonthlyFormChange: (form: SimulationIncomeForm) => void;
   onOneTimeFormChange: (form: SimulationIncomeForm) => void;
-  onAddMonthlyIncome: (event: FormEvent) => void;
-  onAddOneTimeIncome: (event: FormEvent) => void;
+  /** True once saved. */
+  onAddIncome: (type: SimulationIncomeType, event: FormEvent) => Promise<boolean>;
   onCancelIncomeEdit: () => void;
   onEditIncome: (income: SimulationIncome) => void;
   onRemoveIncome: (id: string) => void;
@@ -264,14 +264,12 @@ export function SimulationView({
               label="월 반복"
               variant="secondary"
               icon={<Plus size={16} />}
-              aria-pressed={activeIncomeFormType === "monthly" && !editingIncome}
-              onClick={() => openIncomeEditor("monthly")}
+                onClick={() => openIncomeEditor("monthly")}
             />
             <Button
               label="일회성"
               variant="secondary"
               icon={<Plus size={16} />}
-              aria-pressed={activeIncomeFormType === "one_time" && !editingIncome}
               onClick={() => openIncomeEditor("one_time")}
             />
           </div>
@@ -283,18 +281,13 @@ export function SimulationView({
           onEdit={onEditIncome}
           onRemove={onRemoveIncome}
         />
-        {activeIncomeFormType && (
-          <div className="simulationFormPanel">
-            <div className="simulationFormPanelHeader">
-              <strong>
-                {editingIncome
-                  ? `${editingIncome.name} 수정 중`
-                  : activeIncomeFormType === "monthly"
-                    ? "월 반복 수입 추가"
-                    : "일회성 수입 추가"}
-              </strong>
-              <span>입력한 조건의 금액과 현금화 가능일을 미리 확인하고 저장합니다.</span>
-            </div>
+        <AppDialog
+          isForm
+          isOpen={activeIncomeFormType !== null}
+          onClose={closeIncomeEditor}
+          title={editingIncome ? "예상 수입 수정" : activeIncomeFormType === "monthly" ? "월 반복 수입 추가" : "일회성 수입 추가"}
+        >
+          {activeIncomeFormType && (
             <SimulationIncomeFormView
               type={activeIncomeFormType}
               accounts={accounts}
@@ -302,11 +295,12 @@ export function SimulationView({
               isEditing={editingIncome?.type === activeIncomeFormType}
               errors={errors}
               onChange={activeIncomeFormType === "monthly" ? onMonthlyFormChange : onOneTimeFormChange}
-              onCancelEdit={closeIncomeEditor}
-              onSubmit={activeIncomeFormType === "monthly" ? onAddMonthlyIncome : onAddOneTimeIncome}
+              onSubmit={async (event) => {
+                if (await onAddIncome(activeIncomeFormType, event)) setActiveIncomeFormType(null);
+              }}
             />
-          </div>
-        )}
+          )}
+        </AppDialog>
       </section>
     </section>
   );
@@ -678,7 +672,6 @@ function SimulationIncomeFormView({
   isEditing,
   errors,
   onChange,
-  onCancelEdit,
   onSubmit
 }: {
   type: SimulationIncomeType;
@@ -687,7 +680,6 @@ function SimulationIncomeFormView({
   isEditing: boolean;
   errors: FieldErrors;
   onChange: (form: SimulationIncomeForm) => void;
-  onCancelEdit: () => void;
   onSubmit: (event: FormEvent) => void;
 }) {
   const isMonthly = type === "monthly";
@@ -789,17 +781,7 @@ function SimulationIncomeFormView({
         </small>
       </div>
       <FormError message={errors.simulationForm} />
-      <div className="simulationFormActions">
-        {isEditing && (
-          <Button label="취소" variant="secondary" onClick={onCancelEdit} />
-        )}
-        <Button
-          type="submit"
-          variant="primary"
-          label={isEditing ? "수정" : "추가"}
-          icon={isEditing ? <Pencil size={17} /> : <Plus size={17} />}
-        />
-      </div>
+      <Button type="submit" variant="primary" label={isEditing ? "수정 저장" : "예상 수입 추가"} />
     </form>
   );
 }

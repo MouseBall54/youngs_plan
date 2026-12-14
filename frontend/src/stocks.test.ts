@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { companyRows } from "./assetRows";
-import { mergedMovers, performanceRows } from "./insights";
+import { mergedMovers } from "./insights";
 import { soldRows, tradeMarkers } from "./stockTrades";
 import type { AssetTransaction, AssetValuation } from "./types";
 
@@ -36,19 +36,6 @@ describe("companyRows", () => {
     expect(companyRows([cash, { ...cash, currency: "KRW", market: "domestic" }, lot({ name: "현금" })])).toHaveLength(3);
     const domestic = { market: "domestic", currency: "KRW" } as const;
     expect(companyRows([lot({ ...domestic, name: "펀드 A", ticker: "1.KS" }), lot({ ...domestic, name: "펀드 C", ticker: "2.KS" })])).toHaveLength(2);
-  });
-});
-
-describe("performanceRows", () => {
-  it("shows a company once, or once per position when split", () => {
-    expect(performanceRows([classA, classC, elsewhere], "bottom", true).map((row) => [row.label, row.detail, row.gainRate])).toEqual([
-      ["알파벳", "계좌 2개 · GOOGL, GOOG", -16.7]
-    ]);
-    expect(performanceRows([classA, classC, elsewhere], "bottom", false).map((row) => [row.label, row.detail])).toEqual([
-      ["알파벳 A", "Account A · GOOGL"],
-      ["구글", "Account B · GOOGL"],
-      ["알파벳 A", "Account A · GOOG"]
-    ]);
   });
 });
 

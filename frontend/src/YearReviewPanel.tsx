@@ -19,11 +19,9 @@ export function YearReviewPanel({ summary }: { summary: Summary }) {
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
   const carousel = useRef<CarouselHandle>(null);
-  const isReviewed = summary.date.startsWith("2026");
 
   // The summary is new whenever trades or prices change.
   useEffect(() => {
-    if (!isReviewed) return;
     let isCurrent = true;
     setError("");
     fetchYearReview(2026)
@@ -32,10 +30,8 @@ export function YearReviewPanel({ summary }: { summary: Summary }) {
     return () => {
       isCurrent = false;
     };
-  }, [summary, isReviewed]);
+  }, [summary]);
 
-  // Only 2026 has been written up.
-  if (!isReviewed) return null;
   const cards = review ? reviewCards(review) : [];
 
   return (

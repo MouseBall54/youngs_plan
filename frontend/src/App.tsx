@@ -4,17 +4,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import {
-  Activity,
-  BarChart3,
-  CircleDollarSign,
-  LineChart,
-  Plus,
-  RefreshCw,
-  Search,
-  Target,
-  WalletCards
-} from "lucide-react";
+import { Activity, ArrowLeftRight, BarChart3, Compass, Plus, RefreshCw, Search, TrendingUp, WalletCards } from "lucide-react";
 import {
   CashShortageError,
   createAccount,
@@ -39,8 +29,6 @@ import {
   updateTransaction
 } from "./api";
 import { type FieldErrors, hasSaleRestrictionFormChanged, normalizeNumberFields, type OriginalFx, originalFxRate } from "./assetFormState";
-import { buildRealizedCurrencyBreakdown, realizedAmounts } from "./currencySummary";
-import { CurrencyAmount } from "./CurrencyAmount";
 import type {
   Account,
   AssetPosition,
@@ -59,11 +47,7 @@ import {
   defaultHistoryRange,
   formatDisplayDate,
   formatSignedKrw,
-  gainClass,
   isZeroQuantityTrade,
-  type MergeView,
-  mergeViewLabels,
-  mergeViews,
   isFixedType,
   scopeTitle,
   localDateString,
@@ -90,18 +74,21 @@ import {
   type RealizedGainCurrencyView,
   type SimulationIncomeForm,
   type SimulationRange,
-  type Tab,
   type TransactionMode
 } from "./model";
 import { DateField, labelOptions, Notice, Segmented, TabButton } from "./ui";
-import { ComparisonDashboardView } from "./InsightsView";
+import { AppDialog } from "./AppDialog";
+import { type Tab, tabViews, useRoute } from "./route";
+import { TradesView } from "./TradesView";
+import { ThemeReportPanel } from "./ThemeReportPanel";
+import { IssueCalendarPanel } from "./IssueCalendarPanel";
+import { YearReviewPanel } from "./YearReviewPanel";
 import { SimulationView } from "./SimulationView";
 import { AssetFormView } from "./AssetFormView";
-import { CashFlowForm } from "./CashFlowForm";
+import { CashFlowForm, type CashFlowKind } from "./CashFlowForm";
 import { ScopeControl } from "./ScopeControl";
 import { StockProvider } from "./StockChart";
-import { isSale, soldRows } from "./stockTrades";
-import { AssetList, SoldList, TransactionList } from "./AssetLists";
+import { AssetList } from "./AssetLists";
 import { HoldingChart } from "./HoldingChart";
 import { OverviewView, type TrendMode } from "./OverviewView";
 import {
@@ -112,7 +99,7 @@ import {
   simulationIncomeInputFromIncome
 } from "./simulationModel";
 import { readChoice, readDashboardStorage, readScopeStorage, readSimulationStorage, writeChoice, writeDashboardStorage, writeScopeStorage, writeSimulationStorage } from "./storage";
-import { aggregateAssetRows, type AssetSort, assetSortLabels, companyRows, filterAssetRows, normalizeAssetName, sortAssetRows } from "./assetRows";
+import { aggregateAssetRows, type AssetSort, assetSortLabels, companyRows, filterAssetRows, sortAssetRows } from "./assetRows";
 import {
   assetLinkagePayload,
   assetPayload,
@@ -131,7 +118,8 @@ type ScopeView = { types: AssetType[]; summary: Summary; history: HistoryPoint[]
 
 export function App() {
   const [initialDashboard] = useState(() => readDashboardStorage(today));
-  const [tab, setTab] = useState<Tab>("overview");
+  const [route, go] = useRoute();
+  const { tab, view } = route;
   const [accounts, setAccounts] = useState<Account[]>(() => initialDashboard?.accounts ?? []);
   const [summary, setSummary] = useState<Summary | null>(() => initialDashboard?.summary ?? null);
   const [positions, setPositions] = useState<AssetPosition[]>(() => initialDashboard?.currentPositions ?? []);
@@ -155,14 +143,12 @@ export function App() {
   const [isLoadingFx, setIsLoadingFx] = useState(false);
   const [transactionMode, setTransactionMode] = useState<TransactionMode>("buy");
   const [overviewCurrencyView, setOverviewCurrencyView] = useState<RealizedGainCurrencyView>(() => readChoice("currency-view", ["krw", "native"]));
-  const [mergeView, setMergeView] = useState<MergeView>(() => readChoice("merge-view", mergeViews));
   const showKrwForUsd = overviewCurrencyView === "krw";
   const [isTradePanelOpen, setIsTradePanelOpen] = useState(false);
   const [assetSearchInput, setAssetSearchInput] = useState("");
   const [assetSearch, setAssetSearch] = useState("");
   const [assetSort, setAssetSort] = useState<AssetSort>("value");
   const [assetAccountFilter, setAssetAccountFilter] = useState("all");
-  const [assetListView, setAssetListView] = useState("held");
   const [simulationRange, setSimulationRange] = useState<SimulationRange>(() => readSimulationStorage().range);
   const [simulationEndDate, setSimulationEndDate] = useState(() => readSimulationStorage().endDate);
   const [simulationIncomes, setSimulationIncomes] = useState<SimulationIncome[]>(() => readSimulationStorage().incomes);
@@ -174,18 +160,17 @@ export function App() {
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
   const [editingAssetLotIds, setEditingAssetLotIds] = useState<string[]>([]);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
-  const [tradePanelFocusRequest, setTradePanelFocusRequest] = useState(0);
   const [tickerResults, setTickerResults] = useState<TickerSearchResult[] | null>(null);
   /** The name the user said is not among the search results. */
   const [unlistedName, setUnlistedName] = useState<string | null>(null);
   const [accountForm, setAccountForm] = useState<AccountForm>(emptyAccountForm());
   const [assetForm, setAssetForm] = useState<AssetForm>(emptyAssetForm);
-  const [isCashEntry, setIsCashEntry] = useState(false);
+  /** Set while the form records money moving in or out instead of a trade. */
+  const [cashEntry, setCashEntry] = useState<{ kind: CashFlowKind; accountId: string } | null>(null);
   const isCashDirtyRef = useRef(false);
   const openedFormRef = useRef("");
   const originalFxRef = useRef<OriginalFx | null>(null);
   const originalFx = editingAssetId || editingTransactionId ? originalFxRef.current : null;
-  const tradePanelRef = useRef<HTMLElement | null>(null);
   const requestedDateRef = useRef(today);
   const historyRequestIdRef = useRef(0);
   const lastPriceAt = useMemo(
@@ -221,32 +206,6 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [status]);
 
-  useEffect(() => {
-    if (!tradePanelFocusRequest || tab !== "assets" || !isTradePanelOpen) return;
-
-    const frame = window.requestAnimationFrame(() => {
-      const panel = tradePanelRef.current;
-      if (!panel) return;
-
-      panel.scrollIntoView({ behavior: "smooth", block: "start" });
-      const focusTarget =
-        panel.querySelector<HTMLElement>(".assetForm input:not([disabled]), .assetForm select:not([disabled]), .assetForm textarea:not([disabled])") ??
-        panel.querySelector<HTMLElement>(".assetForm button:not([disabled])");
-      focusTarget?.focus({ preventScroll: true });
-    });
-
-    return () => window.cancelAnimationFrame(frame);
-  }, [isTradePanelOpen, tab, tradePanelFocusRequest]);
-
-  function requestTradePanelFocus() {
-    setTradePanelFocusRequest((request) => request + 1);
-  }
-
-  function changeMergeView(view: MergeView) {
-    setMergeView(view);
-    writeChoice("merge-view", view);
-  }
-
   /** The tab being shown glides back to its top; another tab opens at its top. */
   function goToTab(next: Tab) {
     const isStill = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -255,7 +214,7 @@ export function App() {
       return;
     }
     const show = () => {
-      flushSync(() => setTab(next));
+      flushSync(() => go({ tab: next, view: Object.keys(tabViews[next])[0] ?? "" }));
       window.scrollTo({ top: 0, behavior: "instant" });
     };
     if (isStill || !document.startViewTransition) return show();
@@ -404,7 +363,7 @@ export function App() {
   }
 
   useEffect(() => {
-    if (transactionMode !== "buy" || tab !== "assets" || assetForm.ticker || editingAssetId || editingTransactionId || assetForm.name.trim().length < 2) {
+    if (transactionMode !== "buy" || !isTradePanelOpen || assetForm.ticker || editingAssetId || editingTransactionId || assetForm.name.trim().length < 2) {
       setTickerResults(null);
       return;
     }
@@ -414,10 +373,10 @@ export function App() {
     }, 650);
 
     return () => window.clearTimeout(timer);
-  }, [assetForm.name, assetForm.ticker, editingAssetId, editingTransactionId, tab, transactionMode]);
+  }, [assetForm.name, assetForm.ticker, editingAssetId, editingTransactionId, isTradePanelOpen, transactionMode]);
 
   useEffect(() => {
-    if (transactionMode !== "buy" || tab !== "assets" || assetForm.market !== "us" || assetForm.currency !== "USD") {
+    if (transactionMode !== "buy" || !isTradePanelOpen || assetForm.market !== "us" || assetForm.currency !== "USD") {
       return;
     }
 
@@ -435,12 +394,12 @@ export function App() {
       window.clearTimeout(timer);
       setIsLoadingFx(false);
     };
-  }, [assetForm.market, assetForm.currency, assetForm.valuationDate, tab, transactionMode, editingAssetId, editingTransactionId]);
+  }, [assetForm.market, assetForm.currency, assetForm.valuationDate, isTradePanelOpen, transactionMode, editingAssetId, editingTransactionId]);
 
   useEffect(() => {
     if (
       (transactionMode !== "sell" && transactionMode !== "dividend") ||
-      tab !== "assets" ||
+      !isTradePanelOpen ||
       !assetForm.positionKey ||
       assetForm.market !== "us" ||
       assetForm.currency !== "USD"
@@ -490,37 +449,20 @@ export function App() {
       window.clearTimeout(timer);
       setIsLoadingFx(false);
     };
-  }, [assetForm.positionKey, assetForm.market, assetForm.currency, assetForm.valuationDate, tab, transactionMode, editingTransactionId]);
+  }, [assetForm.positionKey, assetForm.market, assetForm.currency, assetForm.valuationDate, isTradePanelOpen, transactionMode, editingTransactionId]);
 
   const displayedAssets = useMemo(() => aggregateAssetRows(summary?.assets ?? []), [summary]);
   const filteredAssets = useMemo(
     () => {
       const positions = filterAssetRows(displayedAssets, assetSearch, assetAccountFilter, scopeTypes);
-      return sortAssetRows(mergeView === "merged" ? companyRows(positions) : positions.map((asset) => ({ ...asset, positions: [asset] })), assetSort);
+      return sortAssetRows(companyRows(positions), assetSort);
     },
-    [displayedAssets, assetSearch, assetAccountFilter, scopeTypes, assetSort, mergeView]
+    [displayedAssets, assetSearch, assetAccountFilter, scopeTypes, assetSort]
   );
-  const filteredSales = useMemo(() => {
-    const keyword = normalizeAssetName(assetSearch);
-    return transactions.filter(
-      (item) =>
-        isSale(item) &&
-        item.transactionDate <= targetDate &&
-        (assetAccountFilter === "all" || item.accountId === assetAccountFilter) &&
-        (scopeTypes.length === 0 || (item.assetType !== null && scopeTypes.includes(item.assetType))) &&
-        [item.assetName, item.ticker, item.accountName].some((text) => normalizeAssetName(text ?? "").includes(keyword))
-    );
-  }, [transactions, targetDate, assetSearch, assetAccountFilter, scopeTypes]);
-  const soldAssets = useMemo(() => soldRows(filteredSales), [filteredSales]);
-  const soldGain = useMemo(() => {
-    const breakdown = buildRealizedCurrencyBreakdown(filteredSales);
-    return { totalKrw: breakdown.totalGainKrw, ...realizedAmounts(breakdown) };
-  }, [filteredSales]);
-  const accountAssetCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    (summary?.assets ?? []).forEach((asset) => counts.set(asset.accountId, (counts.get(asset.accountId) ?? 0) + 1));
-    return counts;
-  }, [summary]);
+  const shownTrades = useMemo(
+    () => transactions.filter((item) => item.transactionDate <= targetDate && (scopeTypes.length === 0 || (item.assetType !== null && scopeTypes.includes(item.assetType)))),
+    [transactions, targetDate, scopeTypes]
+  );
   const accountValueById = useMemo(() => {
     const values = new Map<string, number>();
     (summary?.assets ?? []).forEach((asset) => values.set(asset.accountId, (values.get(asset.accountId) ?? 0) + asset.valueKrw));
@@ -562,7 +504,10 @@ export function App() {
   const editingAssetPurchases = editingAssetId
     ? transactions.filter((item) => item.transactionType === "buy" && item.assetId !== null && editingAssetLotIds.includes(item.assetId))
     : [];
-  const isDateTab = tab === "overview" || tab === "insights" || tab === "assets";
+  // Each control shows only where it changes what is on the screen.
+  const hasDate = tab === "overview" || tab === "assets" || tab === "trades";
+  const hasScope = tab === "overview" || (tab === "assets" && view === "stock") || (tab === "trades" && view !== "tax");
+  const hasCurrency = hasScope && view !== "month";
   const isRefreshBusy = isRefreshing || isHistoryUpdating;
   const openAccounts = accounts.filter((account) => !account.archivedAt);
   const archivedAccounts = accounts.filter((account) => account.archivedAt);
@@ -827,14 +772,14 @@ export function App() {
 
   function confirmDiscard() {
     if (!isTradePanelOpen) return true;
-    const isDirty = isCashEntry ? isCashDirtyRef.current : typedForm(assetForm) !== openedFormRef.current;
+    const isDirty = cashEntry ? isCashDirtyRef.current : typedForm(assetForm) !== openedFormRef.current;
     return !isDirty || window.confirm("입력하던 내용이 사라집니다. 계속할까요?");
   }
 
   function openForm(form: AssetForm) {
     openedFormRef.current = typedForm(form);
     isCashDirtyRef.current = false;
-    setIsCashEntry(false);
+    setCashEntry(null);
     setAssetForm(form);
     setIsTradePanelOpen(true);
   }
@@ -857,8 +802,6 @@ export function App() {
     setEditingAssetLotIds(lotIds);
     setEditingTransactionId(null);
     openForm(formFromAsset(asset, lots.length > 0 ? lots : [asset]));
-    setTab("assets");
-    requestTradePanelFocus();
   }
 
   async function updateAggregateAssetLinkage(form: AssetForm) {
@@ -890,8 +833,6 @@ export function App() {
     setTransactionMode(transaction.transactionType);
     openForm(formFromTransaction(transaction, positions, accounts, currentAssets));
     setTickerResults(null);
-    setTab("assets");
-    requestTradePanelFocus();
   }
 
   async function removeTransaction(transaction: AssetTransaction) {
@@ -952,7 +893,6 @@ export function App() {
     const blank = { ...emptyAssetForm, valuationDate: localDateString(), liquidFrom: localDateString() };
     openForm(held ? formForHeldAsset(mode, blank, held) : blank);
     setTickerResults(null);
-    requestTradePanelFocus();
   }
 
   function openTradeFor(mode: TransactionMode, asset: AssetValuation) {
@@ -962,7 +902,25 @@ export function App() {
     else setStatus("지금은 보유하지 않은 자산입니다. 거래 등록에서 기록해 주세요.");
   }
 
+  function openCashEntry(kind: CashFlowKind = "deposit", accountId = "") {
+    if (!confirmDiscard()) return;
+    isCashDirtyRef.current = false;
+    resetAssetForm();
+    setTransactionMode("buy");
+    setCashEntry({ kind, accountId });
+    setIsTradePanelOpen(true);
+  }
+
+  function closeTradePanel() {
+    if (!confirmDiscard()) return false;
+    resetAssetForm();
+    setCashEntry(null);
+    setIsTradePanelOpen(false);
+  }
+
   function finishCashFlow(message: string) {
+    setIsTradePanelOpen(false);
+    setCashEntry(null);
     setFeedback(message);
     void load(undefined, { refreshLatest: true, allowCachedData: false });
   }
@@ -1028,7 +986,7 @@ export function App() {
     }
     if (form.availability === "unlock_date" && !form.unlockDate) errors[`${type}UnlockDate`] = "해제일을 입력해 주세요.";
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(errors).length > 0) return false;
 
     setStatus("");
     setFeedback("");
@@ -1048,9 +1006,11 @@ export function App() {
         setOneTimeIncomeForm(emptyOneTimeIncomeForm());
       }
       setEditingSimulationIncomeId(null);
-      setFeedback(editingIncome ? "시뮬레이션 수입 수정 완료" : "시뮬레이션 수입 추가 완료");
+      setFeedback(editingIncome ? "예상 수입 수정 완료" : "예상 수입 추가 완료");
+      return true;
     } catch (error) {
       setFieldErrors({ simulationForm: error instanceof Error ? error.message : "예상 수입을 저장하지 못했습니다." });
+      return false;
     }
   }
 
@@ -1101,7 +1061,7 @@ export function App() {
   return (
     <StockProvider assets={currentAssets} transactions={transactions}>
     <main className="appShell">
-      <header className={isDateTab ? "appHeader hasControls" : "appHeader"}>
+      <header className={hasDate ? "appHeader hasControls" : "appHeader"}>
         <div className="appHeaderBrand">
           <span className="brandMark" aria-hidden="true">
             <Activity size={18} />
@@ -1109,7 +1069,7 @@ export function App() {
           <h1>자산 대시보드</h1>
         </div>
         <div className="appHeaderActions">
-          {isDateTab && (
+          {hasDate && (
             <div className="headerDate">
               <DateField
                 label="기준일"
@@ -1119,7 +1079,7 @@ export function App() {
               />
             </div>
           )}
-          {(tab === "overview" || tab === "assets") && (
+          {hasCurrency && (
             <Segmented
               label="표시 통화 기준"
               layout="hug"
@@ -1151,9 +1111,12 @@ export function App() {
         {feedback && <Notice message={feedback} tone="success" onDismiss={() => setFeedback("")} />}
       </div>
 
-      {(tab === "overview" || tab === "insights" || tab === "assets") && heldTypes.length > 1 && (
-        <ScopeControl held={heldTypes} value={scopeTypes} onChange={changeScope} />
+      {view && (
+        <div className="viewSwitch">
+          <Segmented label="화면 나누기" options={tabViews[tab]} value={view} onChange={(next) => go({ tab, view: next })} />
+        </div>
       )}
+      {hasScope && heldTypes.length > 1 && <ScopeControl held={heldTypes} value={scopeTypes} onChange={changeScope} />}
 
       {tab === "overview" && shownSummary && (
         <OverviewView
@@ -1173,211 +1136,75 @@ export function App() {
         />
       )}
 
-      {tab === "insights" && (
-        <ComparisonDashboardView
-          summary={shownSummary}
-          transactions={shownTransactions}
-          mergeView={mergeView}
-          onMergeViewChange={changeMergeView}
-        />
-      )}
+      {tab === "insights" && view === "theme" && <ThemeReportPanel />}
+      {tab === "insights" && view === "calendar" && summary && <IssueCalendarPanel assets={currentAssets} transactions={transactions} />}
+      {tab === "insights" && view === "review" && summary && <YearReviewPanel summary={summary} />}
 
-      {tab === "assets" && (
-        <>
-          <section className="assetWorkspace">
-            <div className="sectionHeader">
-              <div>
-                <h2>자산 목록</h2>
-                <span>
-                  {assetListView === "sold" ? (
-                    `${soldAssets.length}개 · 매도·만기 ${filteredSales.length}건`
-                  ) : (
-                    <>
-                      {filteredAssets.length}개
-                      {(summary?.assets.length ?? 0) > displayedAssets.length ? ` · 매수 ${summary?.assets.length ?? 0}건` : ""}
-                    </>
-                  )}
-                </span>
-              </div>
-              <Button label="거래 등록" variant="primary" onClick={() => openNewTrade("buy")} icon={<Plus size={17} />} />
-            </div>
-
-            {summary && (
-              <HoldingChart
-                summary={summary}
-                types={scopeTypes}
-                accountId={assetAccountFilter === "all" ? null : assetAccountFilter}
-                transactions={transactions}
-                showKrwForUsd={showKrwForUsd}
-              />
-            )}
-
-            <Segmented label="자산 목록 종류" options={{ held: "보유 중", sold: "매도·실현손익" }} value={assetListView} onChange={setAssetListView} />
-            <div className="assetToolbar">
-              <TextInput
-                label="자산 검색"
-                isLabelHidden
-                htmlName="assetSearch"
-                type="search"
-                hasClear
-                startIcon={<Search size={16} />}
-                placeholder="자산, 계좌, 티커 검색"
-                value={assetSearchInput}
-                onChange={(value) => {
-                  setAssetSearchInput(value);
-                  setAssetSearch(value);
-                }}
-              />
-              {assetListView === "held" && (
-                <Selector
-                  label="정렬"
-                  isLabelHidden
-                  htmlName="assetSort"
-                  value={assetSort}
-                  options={labelOptions(assetSortLabels)}
-                  onChange={(value) => setAssetSort(value as AssetSort)}
-                />
-              )}
-              <Selector
-                label="계좌 필터"
-                isLabelHidden
-                htmlName="assetAccountFilter"
-                value={assetAccountFilter}
-                options={[{ value: "all", label: "전체 계좌" }, ...accounts.map((account) => ({ value: account.id, label: account.name }))]}
-                onChange={setAssetAccountFilter}
-              />
-            </div>
-            {assetListView === "held" && <Segmented label="여러 계좌에 있는 종목" options={mergeViewLabels} value={mergeView} onChange={(value) => changeMergeView(value as MergeView)} />}
-            {isTradePanelOpen && (
-              <section className="panel tradeEntryPanel" ref={tradePanelRef}>
-                <div className="sectionHeader">
-                  <div>
-                    <h2>{editingAssetId ? "자산 정보 수정" : editingTransactionId ? `${transactionLabels[transactionMode]} 기록 수정` : "거래 등록"}</h2>
-                    <span>
-                      {editingAssetId
-                        ? "보유 자산의 이름, 분류, 시세 연결, 매도 제한을 고칩니다."
-                        : editingTransactionId
-                          ? "저장한 거래를 고치면 보유 수량과 계좌 현금도 다시 계산됩니다."
-                          : "매수, 매도, 배당, 입출금을 기록합니다."}
-                    </span>
-                  </div>
-                  <Button
-                    label="닫기"
-                    variant="secondary"
-                    onClick={() => {
-                      if (!confirmDiscard()) return;
-                      resetAssetForm();
-                      setIsTradePanelOpen(false);
-                    }}
-                  />
-                </div>
-                {!editingAssetId && !editingTransactionId && (
-                  <Segmented
-                    label="거래 유형"
-                    options={tradeTabLabels}
-                    value={isCashEntry ? "cash" : transactionMode}
-                    onChange={(value) => {
-                      if (value === (isCashEntry ? "cash" : transactionMode)) return;
-                      if (value !== "cash") return openNewTrade(value as TransactionMode);
-                      if (!confirmDiscard()) return;
-                      isCashDirtyRef.current = false;
-                      setIsCashEntry(true);
-                    }}
-                  />
-                )}
-                {isCashEntry ? (
-                  <CashFlowForm
-                    accounts={accounts}
-                    cashByAccount={accountCashById}
-                    onDirty={(isDirty) => {
-                      isCashDirtyRef.current = isDirty;
-                    }}
-                    onSaved={(message) => {
-                      setIsTradePanelOpen(false);
-                      setIsCashEntry(false);
-                      finishCashFlow(message);
-                    }}
-                  />
-                ) : (
-                  <AssetFormView
-                    accounts={accounts}
-                    assets={currentAssets}
-                    positions={positions}
-                    mode={transactionMode}
-                    form={assetForm}
-                    isSaving={isSavingAsset}
-                    isSearchingTickers={isSearchingTickers}
-                    isLoadingFx={isLoadingFx}
-                    tickerResults={tickerResults}
-                    isAssetEdit={editingAssetId !== null}
-                    editingTransaction={transactions.find((item) => item.id === editingTransactionId) ?? null}
-                    transactions={transactions}
-                    cashByAccount={accountCashById}
-                    purchases={editingAssetPurchases}
-                    errors={fieldErrors}
-                    onEditPurchase={startTransactionEdit}
-                    onChange={(form) => {
-                      setAssetForm(form);
-                      setFieldErrors({});
-                    }}
-                    onSearchTicker={() => void searchTickerCandidates()}
-                    onSelectTicker={selectTicker}
-                    isUnlisted={unlistedName === assetForm.name}
-                    onUnlisted={() => {
-                      setUnlistedName(assetForm.name);
-                      setTickerResults(null);
-                      setFieldErrors({});
-                    }}
-                    isAggregateAssetEdit={editingAssetLotIds.length > 1 && transactionMode === "buy"}
-                    onSubmit={submitAsset}
-                  />
-                )}
-              </section>
-            )}
-            {assetListView === "sold" ? (
-              <>
-                {filteredSales.length > 0 && (
-                  <div className="soldTotal">
-                    <span>실현손익 합계</span>
-                    <b className={showKrwForUsd ? gainClass(soldGain.totalKrw) : ""}>
-                      {showKrwForUsd ? formatSignedKrw(soldGain.totalKrw) : <CurrencyAmount amounts={soldGain.amounts} signed isExact />}
-                    </b>
-                    {!showKrwForUsd && soldGain.exchangeGainKrw !== 0 && (
-                      <small>
-                        환율 손익 {formatSignedKrw(soldGain.exchangeGainKrw)} 별도 · 모두 원화로 {formatSignedKrw(soldGain.totalKrw)}
-                      </small>
-                    )}
-                  </div>
-                )}
-                <SoldList rows={soldAssets} accountId={assetAccountFilter === "all" ? undefined : assetAccountFilter} showKrwForUsd={showKrwForUsd} />
-              </>
-            ) : (
-              <AssetList
-                assets={filteredAssets}
-                totalValueKrw={summary?.totalValueKrw ?? 0}
-                showKrwForUsd={showKrwForUsd}
-                onTrade={openTradeFor}
-                onEdit={startAssetEdit}
-                onDelete={(asset) => void removeAsset(asset)}
-              />
-            )}
-          </section>
-
-          <section className="panel transactionPanel">
-            <div className="sectionHeader">
-              <div>
-                <h2>거래 히스토리</h2>
-                <span>금액은 거래금액이고, 손익은 따로 표시합니다.</span>
-              </div>
-            </div>
-            <TransactionList
+      {tab === "assets" && view === "stock" && (
+        <section className="assetWorkspace">
+          <h2 className="srOnly">보유 자산</h2>
+          <div className="assetToolbar">
+            <TextInput
+              label="자산 검색"
+              isLabelHidden
+              htmlName="assetSearch"
+              type="search"
+              hasClear
+              startIcon={<Search size={16} />}
+              placeholder={`보유 ${filteredAssets.length}개에서 검색`}
+              value={assetSearchInput}
+              onChange={(value) => {
+                setAssetSearchInput(value);
+                setAssetSearch(value);
+              }}
+            />
+            <Selector
+              label="정렬"
+              isLabelHidden
+              htmlName="assetSort"
+              value={assetSort}
+              options={labelOptions(assetSortLabels)}
+              onChange={(value) => setAssetSort(value as AssetSort)}
+            />
+            <Selector
+              label="계좌 필터"
+              isLabelHidden
+              htmlName="assetAccountFilter"
+              value={assetAccountFilter}
+              options={[{ value: "all", label: "전체 계좌" }, ...accounts.map((account) => ({ value: account.id, label: account.name }))]}
+              onChange={setAssetAccountFilter}
+            />
+          </div>
+          {summary && (
+            <HoldingChart
+              summary={summary}
+              types={scopeTypes}
+              accountId={assetAccountFilter === "all" ? null : assetAccountFilter}
               transactions={transactions}
               showKrwForUsd={showKrwForUsd}
-              onEdit={startTransactionEdit}
-              onDelete={(transaction) => void removeTransaction(transaction)}
             />
-          </section>
-        </>
+          )}
+          <AssetList
+            assets={filteredAssets}
+            totalValueKrw={summary?.totalValueKrw ?? 0}
+            showKrwForUsd={showKrwForUsd}
+            onTrade={openTradeFor}
+            onEdit={startAssetEdit}
+            onDelete={(asset) => void removeAsset(asset)}
+          />
+        </section>
+      )}
+
+      {tab === "trades" && summary && (
+        <TradesView
+          view={view}
+          summary={summary}
+          transactions={shownTrades}
+          accounts={accounts}
+          showKrwForUsd={showKrwForUsd}
+          onEdit={startTransactionEdit}
+          onDelete={(transaction) => void removeTransaction(transaction)}
+        />
       )}
 
       {tab === "simulation" && (
@@ -1404,15 +1231,14 @@ export function App() {
             setOneTimeIncomeForm(form);
             setFieldErrors({});
           }}
-          onAddMonthlyIncome={(event) => addSimulationIncome("monthly", event)}
-          onAddOneTimeIncome={(event) => addSimulationIncome("one_time", event)}
+          onAddIncome={addSimulationIncome}
           onCancelIncomeEdit={cancelSimulationIncomeEdit}
           onEditIncome={startSimulationIncomeEdit}
           onRemoveIncome={removeSimulationIncome}
         />
       )}
 
-      {tab === "accounts" && (
+      {tab === "assets" && view === "account" && (
         <AccountsView
           openAccounts={openAccounts}
           archivedAccounts={archivedAccounts}
@@ -1421,11 +1247,11 @@ export function App() {
           isFormOpen={isAccountFormOpen}
           editingAccountId={editingAccountId}
           isSaving={isSavingAccount}
-          accountAssetCounts={accountAssetCounts}
+          positions={displayedAssets}
           accountValueById={accountValueById}
           accountCashById={accountCashById}
           transactions={transactions}
-          onCashSaved={finishCashFlow}
+          onCash={openCashEntry}
           onDeleteTransaction={(transaction) => void removeTransaction(transaction)}
           onFormChange={changeAccountForm}
           onAdd={openNewAccount}
@@ -1437,12 +1263,89 @@ export function App() {
         />
       )}
 
+      <AppDialog
+        isForm
+        isOpen={isTradePanelOpen}
+        onClose={closeTradePanel}
+        title={editingAssetId ? "자산 정보 수정" : editingTransactionId ? `${transactionLabels[transactionMode]} 기록 수정` : "거래 등록"}
+        subtitle={
+          editingAssetId
+            ? "이름, 분류, 시세 연결, 매도 제한을 고칩니다."
+            : editingTransactionId
+              ? "보유 수량과 계좌 현금도 다시 계산됩니다."
+              : undefined
+        }
+      >
+        {status && <Notice message={status} onDismiss={() => setStatus("")} />}
+        {!editingAssetId && !editingTransactionId && (
+          <Segmented
+            label="거래 유형"
+            options={tradeTabLabels}
+            value={cashEntry ? "cash" : transactionMode}
+            onChange={(value) => {
+              if (value === (cashEntry ? "cash" : transactionMode)) return;
+              if (value === "cash") openCashEntry();
+              else openNewTrade(value as TransactionMode);
+            }}
+          />
+        )}
+        {cashEntry ? (
+          <CashFlowForm
+            accounts={accounts}
+            cashByAccount={accountCashById}
+            initialKind={cashEntry.kind}
+            initialAccountId={cashEntry.accountId}
+            onDirty={(isDirty) => {
+              isCashDirtyRef.current = isDirty;
+            }}
+            onSaved={finishCashFlow}
+          />
+        ) : (
+          <AssetFormView
+            accounts={accounts}
+            assets={currentAssets}
+            positions={positions}
+            mode={transactionMode}
+            form={assetForm}
+            isSaving={isSavingAsset}
+            isSearchingTickers={isSearchingTickers}
+            isLoadingFx={isLoadingFx}
+            tickerResults={tickerResults}
+            isAssetEdit={editingAssetId !== null}
+            editingTransaction={transactions.find((item) => item.id === editingTransactionId) ?? null}
+            transactions={transactions}
+            cashByAccount={accountCashById}
+            purchases={editingAssetPurchases}
+            errors={fieldErrors}
+            onEditPurchase={startTransactionEdit}
+            onChange={(form) => {
+              setAssetForm(form);
+              setFieldErrors({});
+            }}
+            onSearchTicker={() => void searchTickerCandidates()}
+            onSelectTicker={selectTicker}
+            isUnlisted={unlistedName === assetForm.name}
+            onUnlisted={() => {
+              setUnlistedName(assetForm.name);
+              setTickerResults(null);
+              setFieldErrors({});
+            }}
+            isAggregateAssetEdit={editingAssetLotIds.length > 1 && transactionMode === "buy"}
+            onSubmit={submitAsset}
+          />
+        )}
+      </AppDialog>
+
       <nav className="bottomNav" aria-label="주요 메뉴">
         <TabButton active={tab === "overview"} icon={<BarChart3 />} label="요약" onClick={() => goToTab("overview")} />
-        <TabButton active={tab === "insights"} icon={<Target />} label="인사이트" onClick={() => goToTab("insights")} />
-        <TabButton active={tab === "assets"} icon={<LineChart />} label="자산" onClick={() => goToTab("assets")} />
-        <TabButton active={tab === "simulation"} icon={<CircleDollarSign />} label="시뮬레이션" onClick={() => goToTab("simulation")} />
-        <TabButton active={tab === "accounts"} icon={<WalletCards />} label="계좌" onClick={() => goToTab("accounts")} />
+        <TabButton active={tab === "assets"} icon={<WalletCards />} label="자산" onClick={() => goToTab("assets")} />
+        <button className="navAdd" type="button" aria-haspopup="dialog" onClick={() => openNewTrade("buy")}>
+          <Plus />
+          <span>거래 등록</span>
+        </button>
+        <TabButton active={tab === "trades"} icon={<ArrowLeftRight />} label="거래" onClick={() => goToTab("trades")} />
+        <TabButton active={tab === "simulation"} icon={<TrendingUp />} label="전망" onClick={() => goToTab("simulation")} />
+        <TabButton active={tab === "insights"} icon={<Compass />} label="인사이트" onClick={() => goToTab("insights")} />
       </nav>
     </main>
     </StockProvider>

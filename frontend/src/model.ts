@@ -33,8 +33,6 @@ export const accountIconOptions = [
 
 const defaultAccountIconKey = "bank";
 
-export type Tab = "overview" | "insights" | "assets" | "simulation" | "accounts";
-
 export type TransactionMode = "buy" | "sell" | "dividend";
 
 export type SimulationRange = "6m" | "1y" | "3y" | "custom";

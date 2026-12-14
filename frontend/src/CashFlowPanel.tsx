@@ -1,87 +1,8 @@
 import { useState } from "react";
-import { AlertTriangle, Banknote, TrendingUp } from "lucide-react";
-import type { AssetTransaction, Summary } from "./types";
-import {
-  compactKrw,
-  compactSignedKrw,
-  formatKrw,
-  formatQuantity,
-  formatSignedPercent,
-  gainClass,
-  type MergeView,
-  mergeViewLabels
-} from "./format";
-import { IssueCalendarPanel } from "./IssueCalendarPanel";
-import { StockButton } from "./StockChart";
-import { OverseasTaxPanel } from "./OverseasTaxPanel";
-import { PanelTitle, Segmented } from "./ui";
-import { ThemeReportPanel } from "./ThemeReportPanel";
-import { YearReviewPanel } from "./YearReviewPanel";
-import {
-  buildTransactionFlow,
-  cashFlowMonthReportTitle,
-  cashFlowSegments,
-  performanceRows
-} from "./insights";
-
-export function ComparisonDashboardView({
-  summary,
-  transactions,
-  mergeView,
-  onMergeViewChange
-}: {
-  summary: Summary | null;
-  transactions: AssetTransaction[];
-  mergeView: MergeView;
-  onMergeViewChange: (view: MergeView) => void;
-}) {
-  if (!summary) {
-    return (
-      <section className="insightDashboard">
-        <section className="insightPanel">
-          <h2>데이터를 불러오는 중입니다.</h2>
-        </section>
-      </section>
-    );
-  }
-
-  const topPerformers = performanceRows(summary.assets, "top", mergeView === "merged");
-  const bottomPerformers = performanceRows(summary.assets, "bottom", mergeView === "merged");
-
-  return (
-    <section className="insightDashboard">
-      <ThemeReportPanel />
-      <YearReviewPanel summary={summary} />
-      <IssueCalendarPanel summary={summary} transactions={transactions} />
-      <OverseasTaxPanel summary={summary} />
-      <Segmented label="여러 계좌에 있는 종목" options={mergeViewLabels} value={mergeView} onChange={(value) => onMergeViewChange(value as MergeView)} />
-      <section className="insightGrid">
-        <article className="insightPanel">
-          <PanelTitle icon={<TrendingUp />} title="수익 종목" detail="수익률이 높은 순서로 최대 3개" />
-          <PerformanceList rows={topPerformers} emptyText="수익 중인 종목이 없습니다." />
-        </article>
-
-        <article className="insightPanel">
-          <PanelTitle icon={<AlertTriangle />} title="손실 종목" detail="수익률이 낮은 순서로 최대 3개" />
-          <PerformanceList rows={bottomPerformers} emptyText="손실 중인 종목이 없습니다." />
-        </article>
-
-        <TransactionFlowCard flow={buildTransactionFlow(transactions)} />
-      </section>
-    </section>
-  );
-}
-
-export type PerformanceRow = {
-  key: string;
-  label: string;
-  detail: string;
-  tickers: string[];
-  accountId?: string;
-  valueKrw: number;
-  gainKrw: number;
-  gainRate: number | null;
-};
+import { Banknote } from "lucide-react";
+import { compactKrw, compactSignedKrw, formatKrw, formatQuantity, gainClass } from "./format";
+import { cashFlowMonthReportTitle, cashFlowSegments } from "./insights";
+import { PanelTitle } from "./ui";
 
 export type CashFlowMonthRow = {
   key: string;
@@ -139,39 +60,13 @@ export type TransactionFlowSummary = {
   insights: CashFlowInsight[];
 };
 
-function PerformanceList({ rows, emptyText }: { rows: PerformanceRow[]; emptyText: string }) {
-  if (rows.length === 0) {
-    return <span className="emptyText">{emptyText}</span>;
-  }
-
-  return (
-    <div className="performanceList">
-      {rows.map((row) => (
-        <StockButton className="performanceRow" key={row.key} name={row.label} tickers={row.tickers} accountId={row.accountId} range="3y">
-          <span>
-            <strong>{row.label}</strong>
-            <small>
-              {formatKrw(row.valueKrw)} · {row.detail}
-            </small>
-          </span>
-          <span>
-            <b className={gainClass(row.gainKrw)}>{compactSignedKrw(row.gainKrw)}</b>
-            <em className={gainClass(row.gainKrw)}>{formatSignedPercent(row.gainRate)}</em>
-          </span>
-        </StockButton>
-      ))}
-    </div>
-  );
-}
-
-function TransactionFlowCard({ flow }: { flow: TransactionFlowSummary }) {
+/** What was bought, sold and received, month by month. */
+export function TransactionFlowCard({ flow }: { flow: TransactionFlowSummary }) {
   const [expandedMonthKey, setExpandedMonthKey] = useState<string | null>(null);
 
   return (
-    <details className="insightPanel wide cashFlowPanel">
-      <summary>
-        <PanelTitle icon={<Banknote />} title="거래 흐름" detail={`${flow.scopeLabel} 매수, 매도, 배당, 입금성 거래를 월별로 비교합니다.`} />
-      </summary>
+    <section className="insightPanel">
+      <PanelTitle icon={<Banknote />} title="거래 흐름" detail={`${flow.scopeLabel} 매수, 매도, 배당, 입금성 거래를 월별로 비교합니다.`} />
       {flow.rows.length === 0 ? (
         <div className="cashFlowEmpty">
           <span className="emptyText">표시할 매수/매도/배당 흐름이 없습니다.</span>
@@ -282,7 +177,7 @@ function TransactionFlowCard({ flow }: { flow: TransactionFlowSummary }) {
           </p>
         </>
       )}
-    </details>
+    </section>
   );
 }
 
