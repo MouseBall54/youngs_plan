@@ -3,7 +3,7 @@ import { buildPrompt, themeAnswer, weekStart } from "../src/themeReport.js";
 
 const pick = { name: "삼성전자", ticker: "005930.KS", market: "domestic", theme: "반도체", reason: "이유", evidence: "근거", risk: "위험", exitSign: "신호" };
 const source = { name: "자료", url: "https://example.com" };
-const answer = { headline: "요약", themes: [{ title: "반도체", why: "이유", risk: "위험" }], picks: Array(5).fill(pick), sources: Array(3).fill(source) };
+const answer = { title: "제목", headline: "요약", themes: [{ title: "반도체", why: "이유", risk: "위험" }], picks: Array(5).fill(pick), sources: Array(3).fill(source) };
 
 describe("weekly theme report", () => {
   it("files a report under the Monday of its week", () => {
