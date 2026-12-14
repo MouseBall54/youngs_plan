@@ -1339,13 +1339,13 @@ export function App() {
       <nav className="bottomNav" aria-label="주요 메뉴">
         <TabButton active={tab === "overview"} icon={<BarChart3 />} label="요약" onClick={() => goToTab("overview")} />
         <TabButton active={tab === "assets"} icon={<WalletCards />} label="자산" onClick={() => goToTab("assets")} />
+        <TabButton active={tab === "trades"} icon={<ArrowLeftRight />} label="거래" onClick={() => goToTab("trades")} />
+        <TabButton active={tab === "simulation"} icon={<TrendingUp />} label="전망" onClick={() => goToTab("simulation")} />
+        <TabButton active={tab === "insights"} icon={<Compass />} label="인사이트" onClick={() => goToTab("insights")} />
         <button className="navAdd" type="button" aria-haspopup="dialog" onClick={() => openNewTrade("buy")}>
           <Plus />
           <span>거래 등록</span>
         </button>
-        <TabButton active={tab === "trades"} icon={<ArrowLeftRight />} label="거래" onClick={() => goToTab("trades")} />
-        <TabButton active={tab === "simulation"} icon={<TrendingUp />} label="전망" onClick={() => goToTab("simulation")} />
-        <TabButton active={tab === "insights"} icon={<Compass />} label="인사이트" onClick={() => goToTab("insights")} />
       </nav>
     </main>
     </StockProvider>
