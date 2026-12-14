@@ -20,7 +20,7 @@ export function isFixedType(type: AssetType) {
 export const assetScopes: Record<"all" | "financial" | "stock" | "fixed", { label: string; title: string; types: AssetType[] }> = {
   all: { label: "통합", title: "총자산", types: [] },
   financial: { label: "금융", title: "금융 자산", types: ["stock", "dividend", "bond", "cash"] },
-  stock: { label: "주식", title: "주식·배당주", types: ["stock", "dividend"] },
+  stock: { label: "주식·배당", title: "주식·배당주", types: ["stock", "dividend"] },
   fixed: { label: "고정", title: "고정 자산", types: ["real_estate", "savings"] }
 };
 
@@ -43,22 +43,15 @@ export const marketLabels: Record<AssetMarket, string> = {
 
 export const rangeLabels: Record<string, string> = {
   "1w": "1주",
-  "1m": "1개월",
-  "3m": "3개월",
-  "6m": "6개월",
+  "1m": "1달",
+  "3m": "3달",
+  "6m": "6달",
   "1y": "1년",
   "2y": "2년",
   "3y": "3년",
   "5y": "5년",
   all: "전체"
 };
-
-/** Whether one stock held in several accounts is one row or one per account. */
-export const mergeViews = ["merged", "split"] as const;
-
-export type MergeView = (typeof mergeViews)[number];
-
-export const mergeViewLabels: Record<MergeView, string> = { merged: "종목 합산", split: "계좌 구분" };
 
 export const defaultHistoryRange = "1y";
 

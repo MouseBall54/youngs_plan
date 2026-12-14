@@ -94,9 +94,11 @@ The service expects this repository at `~/Git/youngs_plan`.
 Use the bottom tabs:
 
 - `요약` - total and its trend by day or month, for everything or one asset type picked in the list below it, causes of change, allocation, cash availability, and gains; each opens its details.
-- `인사이트` - market themes and five stocks written every Monday, older weeks folded in a list of ten a page (see Weekly Themes; each opens a three-year chart with market cap, PER, expected PER and the reasons), the year 2026 in cards (world, own result against indexes and averages, what went well or not, 2027), a calendar of issue days from January 2026 to December 2027 (rate decisions, US data, market shocks, closures, own trades and maturities), capital gains tax on US stocks by person (the first word of the account name) and what selling at a loss would save, best and worst holdings, and monthly trades.
-- `자산` - create, edit, or delete assets; a chart of value against cost with buys, sales and dividends, for all stocks or one.
-- `계좌` - create, edit, or delete accounts. Deleting an account also deletes connected assets.
+- `자산` - `종목별` lists holdings, with a chart of value against cost, and edits or deletes them; `계좌별` does the same for accounts. Deleting an account also deletes connected assets.
+- `거래 등록` - records a buy, sale, dividend or cash movement, from any tab.
+- `거래` - every trade (`기록`), totals by month (`월별`), realized gains (`실현손익`), and capital gains tax on US stocks by person, the first word of the account name, with what selling at a loss would save (`세금`).
+- `전망` - future value and cash availability from expected income, unlock dates and maturities.
+- `인사이트` - `주간 테마`: market themes and five stocks written every Monday, older weeks folded in a list of ten a page (see Weekly Themes; each stock opens a three-year chart with market cap, PER, expected PER and the reasons). `일정`: issue days from January 2026 to December 2027 (rate decisions, US data, market shocks, closures, own trades and maturities). `결산`: the year 2026 in cards.
 
 After schema changes, always run:
 

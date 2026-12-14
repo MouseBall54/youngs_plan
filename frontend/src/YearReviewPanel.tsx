@@ -19,11 +19,9 @@ export function YearReviewPanel({ summary }: { summary: Summary }) {
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
   const carousel = useRef<CarouselHandle>(null);
-  const isReviewed = summary.date.startsWith("2026");
 
   // The summary is new whenever trades or prices change.
   useEffect(() => {
-    if (!isReviewed) return;
     let isCurrent = true;
     setError("");
     fetchYearReview(2026)
@@ -32,10 +30,8 @@ export function YearReviewPanel({ summary }: { summary: Summary }) {
     return () => {
       isCurrent = false;
     };
-  }, [summary, isReviewed]);
+  }, [summary]);
 
-  // Only 2026 has been written up.
-  if (!isReviewed) return null;
   const cards = review ? reviewCards(review) : [];
 
   return (
@@ -94,7 +90,7 @@ function reviewCards(review: YearReview): Card[] {
           <p className="reviewLead">{reviewHeadline(review)}</p>
           <Rows
             rows={[
-              { label: "금융자산 수익률", value: signedRate(review.rate), gain: review.rate },
+              { label: "올해 금융자산 수익률", value: signedRate(review.rate), gain: review.rate },
               ...review.benchmarks.filter((item) => item.key === "sp500" || item.key === "kospi").map((item) => ({ label: `${item.name} (원화)`, value: signedRate(item.krwRate), gain: item.krwRate })),
               { label: "올해 새로 넣은 돈", value: `${compactSignedKrw(review.flowKrw)}원` }
             ]}

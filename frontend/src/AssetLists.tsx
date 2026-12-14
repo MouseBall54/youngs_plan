@@ -1,4 +1,3 @@
-import { IconButton } from "@astryxdesign/core/IconButton";
 import { Button } from "@astryxdesign/core/Button";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -76,10 +75,10 @@ function CompanyItem({ row, ...actions }: { row: CompanyRow } & AssetRowActions)
 }
 
 /** A name on a row that opens on tap, with its own button for the price chart. */
-export function FoldedName(pick: StockPick) {
+export function FoldedName({ label, ...pick }: StockPick & { label?: string }) {
   return (
     <span className="foldedName">
-      <strong>{pick.name}</strong>
+      <strong>{label ?? pick.name}</strong>
       <ChartButton {...pick} />
     </span>
   );
@@ -335,35 +334,36 @@ export function TransactionList({
 
   return (
     <>
-      <TextInput
-        label="거래 검색"
-        isLabelHidden
-        htmlName="transactionSearch"
-        type="search"
-        hasClear
-        startIcon={<Search size={16} />}
-        placeholder="종목명, 티커, 메모 검색"
-        value={search}
-        onChange={setSearch}
-      />
-      <div className="transactionFilters">
-        <div className="transactionSummary" role="group" aria-label="거래 유형 필터">
-          {filterOptions.map((option) => (
-            <ToggleButton
-              key={option.key}
-              label={`${option.label} ${option.count.toLocaleString("ko-KR")}건`}
-              isPressed={transactionFilter === option.key}
-              onPressedChange={() => setTransactionFilter(option.key)}
-            />
-          ))}
-        </div>
+      <div className="assetToolbar">
+        <TextInput
+          label="거래 검색"
+          isLabelHidden
+          htmlName="transactionSearch"
+          type="search"
+          hasClear
+          startIcon={<Search size={16} />}
+          placeholder="종목명, 티커, 메모 검색"
+          value={search}
+          onChange={setSearch}
+        />
         <Selector
           label="계좌"
+          isLabelHidden
           htmlName="transactionAccountFilter"
           value={accountFilter}
           options={[{ value: "all", label: "전체 계좌" }, ...accountOptions.map((account) => ({ value: account.id, label: account.name }))]}
           onChange={setAccountFilter}
         />
+      </div>
+      <div className="transactionSummary" role="group" aria-label="거래 유형 필터">
+        {filterOptions.map((option) => (
+          <ToggleButton
+            key={option.key}
+            label={`${option.label} ${option.count.toLocaleString("ko-KR")}`}
+            isPressed={transactionFilter === option.key}
+            onPressedChange={() => setTransactionFilter(option.key)}
+          />
+        ))}
       </div>
       <div className="transactionList">
         {filteredTransactions.length === 0 && <span className="emptyText">선택한 조건의 거래가 없습니다.</span>}
@@ -378,29 +378,28 @@ export function TransactionList({
           const assetName = transaction.assetName ?? (transaction.transactionType === "deposit" ? "현금" : "자산");
           const isZeroTrade = isZeroQuantityTrade(transaction);
           return (
-            <article className={isZeroTrade ? "transactionItem warning" : "transactionItem"} key={transaction.id}>
-              <div>
-                <StockButton className="stockName" name={assetName} tickers={transaction.ticker ? [transaction.ticker.toUpperCase()] : []}>
-                  <strong>
-                    {transactionLabel(transaction)} · {assetName}
-                    {isZeroTrade && <em className="transactionWarningBadge">0주 거래 · 삭제 필요</em>}
-                  </strong>
-                </StockButton>
+            <details className="assetItem foldedRow" key={transaction.id}>
+              <summary>
                 <span>
-                  {transaction.transactionDate} · {transactionFacts(transaction)}
+                  <FoldedName name={assetName} label={`${transactionLabel(transaction)} · ${assetName}`} tickers={transaction.ticker ? [transaction.ticker.toUpperCase()] : []} />
+                  {isZeroTrade && <em className="errorText">0주 거래 · 삭제 필요</em>}
+                  <small>
+                    {formatDisplayDate(transaction.transactionDate)} · {transactionFacts(transaction)}
+                  </small>
                 </span>
-              </div>
-              <div className="transactionAmount">
-                <b>{displayAmount}</b>
-                <TransactionGain transaction={transaction} isDollar={isDollar} />
-              </div>
-              <div className="rowActions">
+                <span>
+                  <b>{displayAmount}</b>
+                  <TransactionGain transaction={transaction} isDollar={isDollar} />
+                </span>
+              </summary>
+              {transaction.notes && <small>{transaction.notes}</small>}
+              <div className="foldedRowActions">
                 {transaction.transactionType !== "maturity" && transaction.transactionType !== "deposit" && (
-                  <IconButton label="거래 수정" icon={<Pencil size={15} />} variant="ghost" onClick={() => onEdit(transaction)} />
+                  <Button label="거래 수정" variant="secondary" icon={<Pencil size={16} />} onClick={() => onEdit(transaction)} />
                 )}
-                <IconButton label="거래 삭제" icon={<Trash2 size={15} />} variant="ghost" onClick={() => onDelete(transaction)} />
+                <Button label="거래 삭제" variant="secondary" icon={<Trash2 size={16} />} onClick={() => onDelete(transaction)} />
               </div>
-            </article>
+            </details>
           );
         })}
         {remainingTransactionCount > 0 && (

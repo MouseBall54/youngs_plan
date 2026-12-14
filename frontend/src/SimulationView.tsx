@@ -5,6 +5,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, CircleDollarSign, Pencil, Plus, Trash2 } from "lucide-react";
+import { AppDialog } from "./AppDialog";
 import { type FieldErrors, normalizeNumberFields } from "./assetFormState";
 import type { Account, SimulationAvailability, SimulationIncome, SimulationIncomeType } from "./types";
 import {
@@ -32,7 +33,8 @@ import { buildSimulationMetricDetails } from "./metricDetails";
 import { MetricGrid } from "./MetricGrid";
 import {
   buildSimulationAssumptionGroups,
-  buildSimulationAssumptionSummary,
+  groupSimulationIncomes,
+  keySimulationPoints,
   simulationAssetStateText,
   simulationIncomeEventMeta,
   simulationIncomeMeta,
@@ -53,8 +55,7 @@ export function SimulationView({
   onEndDateChange,
   onMonthlyFormChange,
   onOneTimeFormChange,
-  onAddMonthlyIncome,
-  onAddOneTimeIncome,
+  onAddIncome,
   onCancelIncomeEdit,
   onEditIncome,
   onRemoveIncome
@@ -72,8 +73,8 @@ export function SimulationView({
   onEndDateChange: (dateValue: string) => void;
   onMonthlyFormChange: (form: SimulationIncomeForm) => void;
   onOneTimeFormChange: (form: SimulationIncomeForm) => void;
-  onAddMonthlyIncome: (event: FormEvent) => void;
-  onAddOneTimeIncome: (event: FormEvent) => void;
+  /** True once saved. */
+  onAddIncome: (type: SimulationIncomeType, event: FormEvent) => Promise<boolean>;
   onCancelIncomeEdit: () => void;
   onEditIncome: (income: SimulationIncome) => void;
   onRemoveIncome: (id: string) => void;
@@ -81,16 +82,12 @@ export function SimulationView({
   const finalPoint = result.finalPoint;
   const liquidityRatio = finalPoint.totalValueKrw > 0 ? (finalPoint.liquidValueKrw / finalPoint.totalValueKrw) * 100 : 0;
   const editingIncome = editingIncomeId ? incomes.find((income) => income.id === editingIncomeId) ?? null : null;
-  const [selectedSimulationDate, setSelectedSimulationDate] = useState(finalPoint.date);
+  const [selectedSimulationDate, setSelectedSimulationDate] = useState<string | null>(null);
   const [activeIncomeFormType, setActiveIncomeFormType] = useState<SimulationIncomeType | null>(null);
-  const selectedPointIndex = Math.max(
-    0,
-    result.points.findIndex((point) => point.date === selectedSimulationDate)
-  );
-  const selectedPoint = result.points[selectedPointIndex] ?? finalPoint;
+  const selectedPointIndex = result.points.findIndex((point) => point.date === selectedSimulationDate);
+  const selectedPoint = selectedPointIndex >= 0 ? result.points[selectedPointIndex] : null;
   const previousSelectedPoint = selectedPointIndex > 0 ? result.points[selectedPointIndex - 1] : null;
   const finalDeltaKrw = finalPoint.totalValueKrw - result.startingAssetsKrw;
-  const assumptionSummary = buildSimulationAssumptionSummary(result.assetRows);
   const assumptionGroups = buildSimulationAssumptionGroups(result.assetRows);
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const [activeSimulationMetric, setActiveSimulationMetric] = useState<string | null>(null);
@@ -101,12 +98,6 @@ export function SimulationView({
   const activeSimulationDetail = activeSimulationMetric ? simulationMetricDetails.get(activeSimulationMetric) ?? null : null;
   const toggleSimulationMetric = (metricKey: string) =>
     setActiveSimulationMetric((current) => (current === metricKey ? null : metricKey));
-
-  useEffect(() => {
-    if (!result.points.some((point) => point.date === selectedSimulationDate)) {
-      setSelectedSimulationDate(finalPoint.date);
-    }
-  }, [finalPoint.date, result.points, selectedSimulationDate]);
 
   useEffect(() => {
     if (editingIncome) {
@@ -184,22 +175,22 @@ export function SimulationView({
             />
           </div>
         </div>
-        <SimulationChart points={result.points} selectedDate={selectedPoint.date} onSelectDate={setSelectedSimulationDate} />
-        <SimulationPointDetailPanel point={selectedPoint} previousPoint={previousSelectedPoint} />
+        <SimulationChart points={result.points} selectedDate={selectedSimulationDate} onSelectDate={setSelectedSimulationDate} />
+        {selectedPoint ? (
+          <SimulationPointDetailPanel point={selectedPoint} previousPoint={previousSelectedPoint} />
+        ) : (
+          <p className="fieldHelp">그래프를 짚으면 그달에 들어오고 풀리는 돈이 나옵니다.</p>
+        )}
       </section>
 
       <section className="panel simulationTablePanel">
         <div className="sectionHeader">
           <div>
             <h2>기간별 예상 변동</h2>
-            <span>월별 기준에 수입일과 제한 해제일을 함께 반영합니다.</span>
+            <span>평소와 다르게 돈이 들어오거나 제한이 풀리는 달을 먼저 보여 줍니다.</span>
           </div>
         </div>
-        <SimulationTable
-          points={result.points}
-          selectedDate={selectedPoint.date}
-          onSelectDate={setSelectedSimulationDate}
-        />
+        <SimulationTable points={result.points} />
       </section>
 
       <section className="panel simulationAssumptionPanel">
@@ -212,16 +203,6 @@ export function SimulationView({
         {result.assetRows.length === 0 ? (
           <span className="emptyText">시뮬레이션에 반영할 자산이 없습니다.</span>
         ) : (
-          <>
-            <div className="simulationAssumptionSummary">
-              {assumptionSummary.map((item) => (
-                <span key={item.key}>
-                  <b>{item.label}</b>
-                  <strong>{compactKrw(item.valueKrw)}</strong>
-                  <small>{item.count}개</small>
-                </span>
-              ))}
-            </div>
             <div className="simulationAssumptionGroups">
               {assumptionGroups.map((group) => (
                 <details className="simulationAssumptionGroup" key={group.key}>
@@ -249,29 +230,26 @@ export function SimulationView({
                 </details>
               ))}
             </div>
-          </>
         )}
       </section>
 
       <section className="panel simulationIncomePanel">
         <div className="sectionHeader">
           <div>
-            <h2>입력값 관리</h2>
-            <span>{incomes.length}개 예상 수입 · 저장 시 미래 추이에 바로 반영됩니다.</span>
+            <h2>예상 수입</h2>
+            <span>{incomes.length}건 · 나눠 받는 돈은 한 줄로 묶었습니다.</span>
           </div>
           <div className="simulationIncomeToolbar">
             <Button
               label="월 반복"
               variant="secondary"
               icon={<Plus size={16} />}
-              aria-pressed={activeIncomeFormType === "monthly" && !editingIncome}
-              onClick={() => openIncomeEditor("monthly")}
+                onClick={() => openIncomeEditor("monthly")}
             />
             <Button
               label="일회성"
               variant="secondary"
               icon={<Plus size={16} />}
-              aria-pressed={activeIncomeFormType === "one_time" && !editingIncome}
               onClick={() => openIncomeEditor("one_time")}
             />
           </div>
@@ -283,18 +261,13 @@ export function SimulationView({
           onEdit={onEditIncome}
           onRemove={onRemoveIncome}
         />
-        {activeIncomeFormType && (
-          <div className="simulationFormPanel">
-            <div className="simulationFormPanelHeader">
-              <strong>
-                {editingIncome
-                  ? `${editingIncome.name} 수정 중`
-                  : activeIncomeFormType === "monthly"
-                    ? "월 반복 수입 추가"
-                    : "일회성 수입 추가"}
-              </strong>
-              <span>입력한 조건의 금액과 현금화 가능일을 미리 확인하고 저장합니다.</span>
-            </div>
+        <AppDialog
+          isForm
+          isOpen={activeIncomeFormType !== null}
+          onClose={closeIncomeEditor}
+          title={editingIncome ? "예상 수입 수정" : activeIncomeFormType === "monthly" ? "월 반복 수입 추가" : "일회성 수입 추가"}
+        >
+          {activeIncomeFormType && (
             <SimulationIncomeFormView
               type={activeIncomeFormType}
               accounts={accounts}
@@ -302,11 +275,12 @@ export function SimulationView({
               isEditing={editingIncome?.type === activeIncomeFormType}
               errors={errors}
               onChange={activeIncomeFormType === "monthly" ? onMonthlyFormChange : onOneTimeFormChange}
-              onCancelEdit={closeIncomeEditor}
-              onSubmit={activeIncomeFormType === "monthly" ? onAddMonthlyIncome : onAddOneTimeIncome}
+              onSubmit={async (event) => {
+                if (await onAddIncome(activeIncomeFormType, event)) setActiveIncomeFormType(null);
+              }}
             />
-          </div>
-        )}
+          )}
+        </AppDialog>
       </section>
     </section>
   );
@@ -318,7 +292,7 @@ function SimulationChart({
   onSelectDate
 }: {
   points: SimulationPoint[];
-  selectedDate: string;
+  selectedDate: string | null;
   onSelectDate: (date: string) => void;
 }) {
   const chartRef = useRef<HTMLDivElement | null>(null);
@@ -343,7 +317,8 @@ function SimulationChart({
     points.map((point, index) => `${toX(index)},${toY(selector(point))}`).join(" ");
   const selectedIndex = points.findIndex((point) => point.date === selectedDate);
   const activeIndex = hoverIndex ?? (selectedIndex >= 0 ? selectedIndex : Math.max(0, points.length - 1));
-  const activePoint = points[activeIndex] ?? null;
+  // The box hides part of the lines, so it waits for a tap.
+  const activePoint = hoverIndex !== null || selectedIndex >= 0 ? points[activeIndex] : null;
   const activeX = activePoint ? toX(activeIndex) : 0;
   const labelX = activeX > width / 2 ? activeX - 123 : activeX + 8;
   const markerIndexes = visibleTimelineMarkerIndexes(points.length, activeIndex);
@@ -457,15 +432,8 @@ function SimulationChart({
   );
 }
 
-function SimulationTable({
-  points,
-  selectedDate,
-  onSelectDate
-}: {
-  points: SimulationPoint[];
-  selectedDate: string;
-  onSelectDate: (date: string) => void;
-}) {
+function SimulationTable({ points }: { points: SimulationPoint[] }) {
+  const [isComplete, setIsComplete] = useState(false);
   const [expandedCardDate, setExpandedCardDate] = useState<string | null>(null);
   const rows = points.map((point, index) => ({
     point,
@@ -473,10 +441,13 @@ function SimulationTable({
     deltaKrw: index === 0 ? 0 : point.totalValueKrw - points[index - 1].totalValueKrw
   }));
 
+  const keyDates = new Set(keySimulationPoints(points).map((point) => point.date));
+  const shown = isComplete ? rows : rows.filter((row) => keyDates.has(row.point.date));
+
   return (
     <>
       <div className="simulationCardList" aria-label="기간별 시뮬레이션 요약">
-        {rows.map(({ point, previousPoint, deltaKrw }) => {
+        {shown.map(({ point, previousPoint, deltaKrw }) => {
           const isExpanded = point.date === expandedCardDate;
           return (
             <article
@@ -488,14 +459,13 @@ function SimulationTable({
                 type="button"
                 aria-expanded={isExpanded}
                 onClick={() => {
-                  onSelectDate(point.date);
                   setExpandedCardDate(isExpanded ? null : point.date);
                 }}
               >
                 <div className="mobileSummaryCardHeader">
                   <strong>{formatDisplayDate(point.date)}</strong>
                   <span className={gainClass(deltaKrw)}>
-                    {deltaKrw === 0 ? "시작값" : `변동 ${compactSignedKrw(deltaKrw)}`}
+                    {!previousPoint ? "시작값" : deltaKrw === 0 ? "변동 없음" : `변동 ${compactSignedKrw(deltaKrw)}`}
                   </span>
                 </div>
                 <div className="mobileSummaryPrimary">
@@ -513,6 +483,13 @@ function SimulationTable({
           );
         })}
       </div>
+      {keyDates.size < rows.length && (
+        <Button
+          label={isComplete ? "변화가 큰 달만 보기" : `모든 달 보기 · ${rows.length}개`}
+          variant="secondary"
+          onClick={() => setIsComplete(!isComplete)}
+        />
+      )}
     </>
   );
 }
@@ -678,7 +655,6 @@ function SimulationIncomeFormView({
   isEditing,
   errors,
   onChange,
-  onCancelEdit,
   onSubmit
 }: {
   type: SimulationIncomeType;
@@ -687,7 +663,6 @@ function SimulationIncomeFormView({
   isEditing: boolean;
   errors: FieldErrors;
   onChange: (form: SimulationIncomeForm) => void;
-  onCancelEdit: () => void;
   onSubmit: (event: FormEvent) => void;
 }) {
   const isMonthly = type === "monthly";
@@ -789,17 +764,7 @@ function SimulationIncomeFormView({
         </small>
       </div>
       <FormError message={errors.simulationForm} />
-      <div className="simulationFormActions">
-        {isEditing && (
-          <Button label="취소" variant="secondary" onClick={onCancelEdit} />
-        )}
-        <Button
-          type="submit"
-          variant="primary"
-          label={isEditing ? "수정" : "추가"}
-          icon={isEditing ? <Pencil size={17} /> : <Plus size={17} />}
-        />
-      </div>
+      <Button type="submit" variant="primary" label={isEditing ? "수정 저장" : "예상 수입 추가"} />
     </form>
   );
 }
@@ -823,24 +788,34 @@ function SimulationIncomeList({
 
   return (
     <div className="simulationIncomeList">
-      {incomes.map((income) => (
-        <article className={editingIncomeId === income.id ? "simulationIncomeItem editing" : "simulationIncomeItem"} key={income.id}>
-          <div>
-            <strong>{income.name}</strong>
-            <span>{simulationIncomeMeta(income, accountById)}</span>
-            {income.note && <small>{income.note}</small>}
-          </div>
-          <b>{formatKrw(income.amountKrw)}</b>
-          <div className="simulationIncomeActions">
-            <IconButton label={`${income.name} 수정`} icon={<Pencil size={16} />} variant="ghost" onClick={() => onEdit(income)} />
-            <IconButton
-              label={`${income.name} 삭제`}
-              icon={<Trash2 size={16} />}
-              variant="ghost"
-              onClick={() => onRemove(income.id)}
-            />
-          </div>
-        </article>
+      {groupSimulationIncomes(incomes).map((group) => (
+        <details className="assetItem foldedRow" key={group[0].id} open={group.some((income) => income.id === editingIncomeId) || undefined}>
+          <summary>
+            <span>
+              <strong>{group[0].name}</strong>
+              <small>
+                {group.length > 1 ? `${formatDisplayDate(group[0].startDate)} · ${group.length}번에 나눠 현금화` : simulationIncomeMeta(group[0], accountById)}
+              </small>
+            </span>
+            <span>
+              <b>{formatKrw(group.reduce((sum, income) => sum + income.amountKrw, 0))}</b>
+              {group[0].type === "monthly" && <small>매달</small>}
+            </span>
+          </summary>
+          {group.map((income) => (
+            <div className="simulationIncomeItem" key={income.id}>
+              <div>
+                {group.length > 1 && <strong>{formatKrw(income.amountKrw)}</strong>}
+                <span>{simulationIncomeMeta(income, accountById)}</span>
+                {income.note && <small>{income.note}</small>}
+              </div>
+              <div className="simulationIncomeActions">
+                <IconButton label={`${income.name} 수정`} icon={<Pencil size={16} />} variant="ghost" onClick={() => onEdit(income)} />
+                <IconButton label={`${income.name} 삭제`} icon={<Trash2 size={16} />} variant="ghost" onClick={() => onRemove(income.id)} />
+              </div>
+            </div>
+          ))}
+        </details>
       ))}
     </div>
   );

@@ -117,6 +117,7 @@ export function CashFlowForm({
           label={`${kind === "exchange" ? "낸 금액" : "금액"} (${currency})`}
           status={errorStatus(errors.amount)}
           htmlName="cashAmount"
+          hasAutoFocus={Boolean(initialAccountId)}
           inputMode="decimal"
           value={form.amount}
           onChange={(value) => change({ amount: value })}

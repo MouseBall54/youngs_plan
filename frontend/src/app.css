@@ -218,6 +218,21 @@ dd {
   font-weight: var(--font-weight-semibold);
 }
 
+/* An action among the places to go, so it looks like a button. */
+.bottomNav .navAdd {
+  color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bottomNav .navAdd svg {
+  width: 40px;
+  height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-background-surface);
+}
+
 .bottomNav svg {
   width: 20px;
   height: 20px;
@@ -281,7 +296,6 @@ dd {
 
 /* Rows inside a section are separated by lines, not by more cards. */
 .assetItem,
-.transactionItem,
 .accountItem,
 .simulationIncomeItem,
 .simulationAssumptionRow,
@@ -301,12 +315,11 @@ dd {
   border-top: 1px solid var(--color-border);
 }
 
-:is(.assetItem, .transactionItem, .accountItem, .simulationIncomeItem, .mobileSummaryCard, .performanceRow, .cashFlowMonthRow, .allocationBreakdownItem):first-child {
+:is(.assetItem, .accountItem, .simulationIncomeItem, .mobileSummaryCard, .performanceRow, .cashFlowMonthRow, .allocationBreakdownItem):first-child {
   border-top: 0;
 }
 
 /* Name and description on the left, amount on the right. */
-.transactionItem,
 .simulationIncomeItem,
 .simulationAssumptionRow,
 .simulationAssumptionGroup summary,
@@ -332,20 +345,20 @@ dd {
   gap: 4px 12px;
 }
 
-:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow) > div:first-child,
+:is(.simulationIncomeItem, .simulationAssumptionRow) > div:first-child,
 :is(.simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem) > span:first-child,
 .metricDetailHeader > div:first-child {
   min-width: 0;
   flex: 1 1 auto;
 }
 
-:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem, .cashFlowInsight)
+:is(.simulationIncomeItem, .simulationAssumptionRow, .simulationDetailItem, .metricDetailItem, .performanceRow, .cashFlowReportItem, .cashFlowInsight)
   :is(strong, span, small, em, b) {
   display: block;
   overflow-wrap: anywhere;
 }
 
-:is(.transactionItem, .simulationIncomeItem, .simulationAssumptionRow, .cashFlowInsight)
+:is(.simulationIncomeItem, .simulationAssumptionRow, .cashFlowInsight)
   > div
   > span,
 :is(.cashFlowInsight) > span {
@@ -353,7 +366,6 @@ dd {
   font-size: var(--font-size-sm);
 }
 
-.transactionAmount,
 .metricDetailItem > div,
 :is(.performanceRow, .cashFlowReportItem) > span:last-child,
 .allocationDetailRow > span:last-child {
@@ -374,7 +386,6 @@ small.negative {
   color: var(--color-loss);
 }
 
-.rowActions,
 .simulationIncomeActions {
   display: flex;
   flex: 0 0 auto;
@@ -501,7 +512,6 @@ small.negative {
 
 /* Small label above its figure. */
 .simulationDetailMetrics,
-.simulationAssumptionSummary,
 .cashFlowSummaryGrid,
 .cashFlowMonthStats,
 .metricDetailSummary,
@@ -512,7 +522,7 @@ small.negative {
   gap: 12px 16px;
 }
 
-:is(.simulationDetailMetrics, .simulationAssumptionSummary, .cashFlowMonthStats) > span > *,
+:is(.simulationDetailMetrics, .cashFlowMonthStats) > span > *,
 .cashFlowSummaryGrid > div > *,
 .heroAssetTotal > * {
   display: block;
@@ -529,7 +539,6 @@ small.negative {
 .cashFlowMonthHead > span,
 .cashFlowMonthNet,
 .cashFlowReportSummary span,
-.simulationFormPanelHeader span,
 .simulationFormPreview span {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
@@ -891,10 +900,24 @@ small.negative {
   line-height: 1.3;
 }
 
+/* One row that slides sideways, so the figures start higher on a phone. */
 .scopeControl {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 12px;
+  display: flex;
+  gap: 4px;
+  margin: 0 -20px 12px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.scopeControl > * {
+  flex: none;
+}
+
+.scopeControl > i {
+  width: 1px;
+  margin: 10px 4px;
+  background: var(--color-border-emphasized);
 }
 
 .scopeControl [aria-pressed] {
@@ -906,10 +929,16 @@ small.negative {
   color: var(--color-accent);
 }
 
-.scopeControl > [role="group"] {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.viewSwitch {
+  margin-bottom: 8px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .currencySplitBar,
@@ -1252,6 +1281,7 @@ small.negative {
 .chartWrap,
 .simulationChartWrap {
   position: relative;
+  width: 100%;
   max-width: 640px;
   margin: 0 auto;
   border-radius: var(--radius-element);
@@ -1427,23 +1457,8 @@ small.negative {
   font-size: var(--font-size-lg);
 }
 
-.insightDashboard {
-  display: grid;
-  gap: 12px;
-}
-
-.insightGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
 .insightPanel {
   margin: 0;
-}
-
-.insightPanel.wide {
-  grid-column: 1 / -1;
 }
 
 .insightPanelTitle {
@@ -1467,20 +1482,6 @@ small.negative {
 :is(.cashFlowInsight).warning {
   padding-left: 12px;
   border-left: 3px solid var(--color-text-warning);
-}
-
-.cashFlowPanel > summary {
-  min-height: 44px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.cashFlowPanel > summary::-webkit-details-marker {
-  display: none;
-}
-
-.cashFlowPanel > summary h2::after {
-  content: " ›";
 }
 
 .cashFlowMonthRow {
@@ -1555,19 +1556,7 @@ small.negative {
   background: var(--color-background-surface);
 }
 
-/* The filters would cover the form while it is open. */
-.assetWorkspace:has(.tradeEntryPanel) .assetToolbar {
-  position: static;
-}
-
-.tradeEntryPanel {
-  margin: 8px 0 16px;
-  border: 1px solid var(--color-accent);
-  scroll-margin-top: 72px;
-}
-
-.errorText,
-.transactionItem .transactionWarningBadge {
+.errorText {
   color: var(--color-text-error);
 }
 
@@ -1575,28 +1564,23 @@ small.negative {
   color: var(--color-text-warning);
 }
 
-.transactionFilters {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(160px, 240px);
-  align-items: end;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
 .transactionSummary {
   display: flex;
-  flex-wrap: wrap;
   gap: 4px;
+  margin-bottom: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.transactionSummary > * {
+  flex: none;
+  padding-inline: 10px;
 }
 
 .transactionList > button,
 .accountForm > button,
 .assetForm > button {
   width: 100%;
-}
-
-.transactionAmount > small {
-  white-space: nowrap;
 }
 
 /* ---------- Forms ---------- */
@@ -1682,7 +1666,7 @@ button[aria-label="달력 열기"]::after {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.simulationForm > :is(.simulationFormPreview, .simulationFormActions, .formError) {
+.simulationForm > :is(.simulationFormPreview, button, .formError) {
   grid-column: 1 / -1;
 }
 
@@ -1715,10 +1699,6 @@ button[aria-label="달력 열기"]::after {
   display: block;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
-}
-
-.tradeEntryPanel > .assetForm {
-  margin-top: 16px;
 }
 
 /* Price and quantity side by side, on a phone too. */
@@ -1780,12 +1760,6 @@ button[aria-label="달력 열기"]::after {
 
 .simulationFormPreview > * {
   display: block;
-}
-
-.simulationFormActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .simulationIncomeToolbar {
@@ -1908,30 +1882,12 @@ button[aria-label="달력 열기"]::after {
   border-top: 1px solid var(--color-border);
 }
 
-.simulationAssumptionSummary {
-  margin-bottom: 12px;
+.simulationAssumptionGroup summary small {
+  margin-left: 6px;
 }
 
 .simulationAssumptionList {
   padding-left: 16px;
-}
-
-.simulationIncomeItem.editing {
-  background: var(--color-accent-muted);
-}
-
-.simulationFormPanel {
-  margin-top: 12px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border-emphasized);
-}
-
-.simulationFormPanelHeader {
-  margin-bottom: 12px;
-}
-
-.simulationFormPanelHeader > * {
-  display: block;
 }
 
 /* ---------- Small screens ---------- */
@@ -1946,7 +1902,8 @@ button[aria-label="달력 열기"]::after {
     padding-inline: 10px;
   }
 
-  .appHeader {
+  .appHeader,
+  .scopeControl {
     margin-inline: -10px;
     padding-inline: 10px;
   }
@@ -1990,9 +1947,7 @@ button[aria-label="달력 열기"]::after {
   }
 
   .overview,
-  .allocationAnalysis,
-  .insightGrid,
-  .transactionFilters {
+  .allocationAnalysis {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -2004,18 +1959,20 @@ button[aria-label="달력 열기"]::after {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* Nine periods do not fit on one line. */
-  :is(.trendRanges, .holdingChart) .astryx-segmented-control:has(> :nth-child(8)) {
-    display: grid;
-    height: auto;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-
   .astryx-segmented-control-item {
     padding-inline: 6px;
   }
 
+  /* Nine periods share one line. */
+  .astryx-segmented-control:has(> :nth-child(8)) > * {
+    min-width: 0;
+    padding-inline: 0;
+  }
+
+  /* Pinned, it would cover a quarter of the screen. */
   .assetToolbar {
+    position: static;
+    padding-top: 0;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -2023,17 +1980,6 @@ button[aria-label="달력 열기"]::after {
     grid-column: 1 / -1;
   }
 
-  .transactionItem {
-    flex-wrap: wrap;
-  }
-
-  .transactionItem > div:first-child {
-    flex: 1 1 50%;
-  }
-
-  .transactionItem .rowActions {
-    width: 100%;
-  }
 }
 
 /* Tapping the field itself opens the phone's date picker. */
@@ -2090,12 +2036,34 @@ button[aria-label="달력 열기"]::after {
   padding-block: 12px;
 }
 
+/* Lines the title up with what is below it. */
+.appDialog .astryx-layout-header > div {
+  padding: 0 0 4px;
+}
+
 /* The dialog cuts off what does not fit, so its body has to scroll. */
 .dialogBody {
   min-height: 0;
   padding-top: 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.formDialog .dialogBody {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  flex: 1 1 auto;
+  padding-bottom: 0;
+}
+
+/* Saving stays in reach however long the form is. */
+.formDialog form > button[type="submit"] {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  width: 100%;
+  box-shadow: 0 0 0 12px var(--color-background-surface);
 }
 
 .stockChart {
@@ -2210,9 +2178,19 @@ button[aria-label="달력 열기"]::after {
 }
 
 .holdingChart {
-  margin-bottom: 16px;
-  padding-bottom: 16px;
   border-bottom: 1px solid var(--color-border);
+}
+
+.holdingChart > summary,
+.themeTopics summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: var(--font-weight-semibold);
+}
+
+.holdingChart[open] {
+  padding-bottom: 12px;
 }
 
 .holdingChart > :is(.chartWrap, .chartLegend + *) {
@@ -2751,7 +2729,7 @@ button[aria-label="달력 열기"]::after {
   font-weight: 600;
 }
 
-.themeReport li p,
+.themeTopics p,
 .pickReasons dd {
   margin: 4px 0 0;
   color: var(--color-text-secondary);
@@ -2759,8 +2737,16 @@ button[aria-label="달력 열기"]::after {
   overflow-wrap: anywhere;
 }
 
-.themeReport li p b {
+.themeTopics p b {
   font-size: inherit;
+}
+
+.themeTopics > details {
+  border-top: 1px solid var(--color-border);
+}
+
+.themeTopics > details[open] {
+  padding-bottom: 12px;
 }
 
 .themeReport summary {
@@ -2846,4 +2832,73 @@ button[aria-label="달력 열기"]::after {
 .pastReports > nav {
   justify-content: center;
   margin-top: 12px;
+}
+
+/* ---------- Wide screens: the chart beside its figures ---------- */
+
+@media (min-width: 1000px) {
+  .overviewTrend {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    align-content: start;
+    column-gap: 32px;
+  }
+
+  .overviewTrend > * {
+    grid-column: 1;
+  }
+
+  .overviewTrend > .typeList {
+    grid-row: 1 / span 12;
+    grid-column: 2;
+    align-self: start;
+    border-top: 0;
+  }
+
+  .assetToolbar:has(> :nth-child(2):last-child) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .simulationPage {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    column-gap: 12px;
+  }
+
+  .simulationPage > * {
+    grid-column: 1 / -1;
+  }
+
+  .simulationPage > .simulationTablePanel {
+    grid-row: span 2;
+    grid-column: 1;
+  }
+
+  .simulationPage > :is(.simulationAssumptionPanel, .simulationIncomePanel) {
+    grid-column: 2;
+  }
+
+  .assetWorkspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 32px;
+  }
+
+  .assetWorkspace > .assetToolbar {
+    grid-column: 1 / -1;
+  }
+
+  .assetWorkspace > .holdingChart {
+    position: sticky;
+    top: 128px;
+    grid-column: 2;
+    align-self: start;
+    border-bottom: 0;
+  }
+
+  .assetWorkspace > :is(.assetList, .emptyText) {
+    grid-row: 2;
+    grid-column: 1;
+  }
 }

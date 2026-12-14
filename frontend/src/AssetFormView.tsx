@@ -119,6 +119,19 @@ export function AssetFormView({
     sellAllQuantity !== null && Math.abs((toNumberOrNull(numericForm.quantity) ?? -1) - sellAllQuantity) < 0.000001;
   const canSellAll = sellAllQuantity !== null && sellAllQuantity > 0 && !isLinkOnlyEdit;
 
+  // A buy only needs its own price, so today's price is extra.
+  const isValueOptional = needsPurchase;
+  const valueField = needsValue && (
+    <TextInput
+      label={isValueOptional ? `${valueLabel} (선택)` : valueLabel}
+      status={errorStatus(errors.currentValue)}
+      htmlName={mode === "dividend" ? "dividendAmount" : mode === "sell" ? "sellPrice" : "currentValue"}
+      inputMode="decimal"
+      value={form.currentValue}
+      onChange={(value) => onChange({ ...form, currentValue: value })}
+    />
+  );
+
   return (
     <form className={isAssetEdit ? "assetForm isAssetEdit" : "assetForm"} noValidate onSubmit={onSubmit}>
       {isLinkOnlyEdit && (
@@ -175,6 +188,7 @@ export function AssetFormView({
                 label="종목·자산 이름"
                 status={errorStatus(errors.name)}
                 htmlName="assetName"
+                hasAutoFocus={!isAssetEdit && !isTransactionEdit && !form.name}
                 placeholder="예: 애플, 삼성전자"
                 value={form.name}
                 isDisabled={isLinkOnlyEdit}
@@ -336,26 +350,7 @@ export function AssetFormView({
                 )}
               </div>
             )}
-            {needsValue && (
-            <TextInput
-              label={needsPurchase ? `${valueLabel} (선택)` : valueLabel}
-              status={errorStatus(errors.currentValue)}
-              htmlName={mode === "dividend" ? "dividendAmount" : mode === "sell" ? "sellPrice" : "currentValue"}
-              inputMode="decimal"
-              value={form.currentValue}
-              onChange={(value) => onChange({ ...form, currentValue: value })}
-            />
-            )}
-            {hasTradeMoney && (
-              <TextInput
-                label={`수수료·세금 (선택)`}
-                status={errorStatus(errors.fee)}
-                htmlName="fee"
-                inputMode="decimal"
-                value={form.fee}
-                onChange={(value) => onChange({ ...form, fee: value })}
-              />
-            )}
+            {!isValueOptional && valueField}
           </div>
           {isPurchaseLocked && !form.ticker && <p className="fieldHelp">오늘의 값으로 저장합니다. 지난 날짜의 값은 그대로 남습니다.</p>}
           {hasForeignCurrency && (
@@ -452,8 +447,24 @@ export function AssetFormView({
             )}
           </>
         )}
-        <details className="formMore" open={isAssetEdit || form.isSaleRestricted || Boolean(form.notes) || undefined}>
-          <summary>{mode === "buy" ? "매도 제한·메모" : "메모"}</summary>
+        <details className="formMore" open={isAssetEdit || form.isSaleRestricted || Boolean(form.notes || form.fee || errors.fee || errors.liquidFrom || (isValueOptional && errors.currentValue)) || undefined}>
+          <summary>
+            더 입력하기
+            <small>{[hasTradeMoney && "수수료", isValueOptional && needsValue && "현재가", mode === "buy" && "매도 제한", "메모"].filter(Boolean).join("·")}</small>
+          </summary>
+          <div className="priceQuantityGrid">
+            {hasTradeMoney && (
+              <TextInput
+                label="수수료·세금 (선택)"
+                status={errorStatus(errors.fee)}
+                htmlName="fee"
+                inputMode="decimal"
+                value={form.fee}
+                onChange={(value) => onChange({ ...form, fee: value })}
+              />
+            )}
+            {isValueOptional && valueField}
+          </div>
           {mode === "buy" && (
             <>
             <CheckboxInput

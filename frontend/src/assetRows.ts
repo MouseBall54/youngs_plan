@@ -30,7 +30,8 @@ export const assetSortLabels = {
   value: "금액 큰 순",
   gain: "이익 큰 순",
   loss: "손실 큰 순",
-  rate: "수익률 높은 순"
+  rate: "수익률 높은 순",
+  rateLow: "수익률 낮은 순"
 };
 
 export type AssetSort = keyof typeof assetSortLabels;
@@ -40,7 +41,8 @@ export function sortAssetRows<T extends AssetValuation>(assets: T[], sort: Asset
     value: (a, b) => b.valueKrw - a.valueKrw,
     gain: (a, b) => b.gainKrw - a.gainKrw,
     loss: (a, b) => a.gainKrw - b.gainKrw,
-    rate: (a, b) => (b.gainRate ?? -Infinity) - (a.gainRate ?? -Infinity)
+    rate: (a, b) => (b.gainRate ?? -Infinity) - (a.gainRate ?? -Infinity),
+    rateLow: (a, b) => (a.gainRate ?? Infinity) - (b.gainRate ?? Infinity)
   };
   return [...assets].sort(compare[sort]);
 }

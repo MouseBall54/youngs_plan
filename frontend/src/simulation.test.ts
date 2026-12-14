@@ -7,7 +7,9 @@ import {
   simulationAssetAvailability,
   simulationAssetState
 } from "./simulation";
-import type { AssetType } from "./types";
+import type { SimulationPoint } from "./model";
+import { groupSimulationIncomes, keySimulationPoints } from "./simulationModel";
+import type { AssetType, SimulationIncome } from "./types";
 
 const baseAsset = {
   type: "stock" as AssetType,
@@ -181,5 +183,20 @@ describe("simulation dates and maturity", () => {
     expect(simulationMaturity(bond)).toEqual({ date: "2027-06-01", valueKrw: 1_400_000 });
     expect(simulationMaturity({ ...bond, autoConvertOnMaturity: false })).toBeNull();
     expect(simulationAssetAvailability({ ...bond, autoConvertOnMaturity: false }).availableFrom).toBe("2027-12-31");
+  });
+});
+
+describe("the outlook lists", () => {
+  it("keeps the months that stand out, and the first and last", () => {
+    const quiet = { releasedAssets: [], releasedIncomes: [] };
+    const month = (date: string, totalValueKrw: number, detail: object = quiet) => ({ date, totalValueKrw, detail }) as unknown as SimulationPoint;
+    const points = [month("1", 10), month("2", 14), month("3", 18), month("4", 99), month("5", 103, { ...quiet, releasedAssets: [{}] }), month("6", 107), month("7", 111)];
+    expect(keySimulationPoints(points).map((point) => point.date)).toEqual(["1", "4", "5", "7"]);
+  });
+
+  it("puts the parts of one payment together, and leaves monthly income alone", () => {
+    const income = (id: string, type: string, startDate: string) => ({ id, type, name: "A", startDate }) as SimulationIncome;
+    const groups = groupSimulationIncomes([income("1", "one_time", "2027-02-01"), income("2", "monthly", "2027-02-01"), income("3", "one_time", "2027-02-01"), income("4", "one_time", "2028-02-01")]);
+    expect(groups.map((group) => group.map((item) => item.id))).toEqual([["1", "3"], ["2"], ["4"]]);
   });
 });

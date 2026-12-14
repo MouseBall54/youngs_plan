@@ -1,8 +1,8 @@
 import { createContext, type KeyboardEvent, type PointerEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ChartLine } from "lucide-react";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Selector } from "@astryxdesign/core/Selector";
 import { fetchStockDetail } from "./api";
+import { AppDialog } from "./AppDialog";
 import { formatNativeAmount } from "./assetRows";
 import { timelineChartYAxisTicks } from "./chartScale";
 import { buildOverviewCurrencyBreakdown } from "./currencySummary";
@@ -32,15 +32,14 @@ export function StockProvider({ assets, transactions, children }: StockData & { 
   return (
     <StockContext.Provider value={{ assets, transactions, open }}>
       {children}
-      <Dialog isOpen={isOpen} onOpenChange={setIsOpen} width={720} maxHeight="92dvh" padding={4} purpose="info">
-        <DialogHeader title={pick?.name ?? "종목"} subtitle="일별 종가와 매매 지점" onOpenChange={setIsOpen} />
-        {isOpen && pick && (
-          <div className="dialogBody">
+      <AppDialog isOpen={isOpen} onClose={() => setIsOpen(false)} title={pick?.name ?? "종목"} subtitle="일별 종가와 매매 지점">
+        {pick && (
+          <>
             <StockChart key={pick.tickers.join()} {...pick} />
             {pick.details}
-          </div>
+          </>
         )}
-      </Dialog>
+      </AppDialog>
     </StockContext.Provider>
   );
 }

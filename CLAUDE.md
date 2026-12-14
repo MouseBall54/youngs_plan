@@ -67,9 +67,11 @@ Yahoo Finance first, Stooq as fallback. A refresh also fills gaps in price and F
 
 ### Frontend (`frontend/src`)
 
-- `App.tsx` owns the state, data loading and handlers for the five tabs: 요약 (overview), 인사이트 (insights), 자산 (assets), 시뮬레이션 (simulation), 계좌 (accounts). Opening a date shows the localStorage copy first, then the server snapshot, and only builds a fresh dashboard when no valid snapshot exists. If the dashboard shape changes, update the checks in `storage.ts` so old copies are rejected.
+- `App.tsx` owns the state, data loading and handlers for the five tabs, one question each: 요약 (what do I have, why did it change), 자산 (what is held where: 종목별, 계좌별), 거래 (what was done and earned: 기록, 월별, 실현손익, 세금), 전망 (what comes later), 인사이트 (the market: 주간 테마, 일정, 결산). `route.ts` lists the tabs and their views and keeps the open one in the address hash.
+- Every dialog goes through `AppDialog`, which fills a phone's screen for forms and closes on browser back. Date, type and currency controls show only on the views they affect.
+- Opening a date shows the localStorage copy first, then the server snapshot, and only builds a fresh dashboard when no valid snapshot exists. If the dashboard shape changes, update the checks in `storage.ts` so old copies are rejected.
 - Calculations live in plain `.ts` modules with tests beside them (`insights`, `currencySummary`, `simulationModel`, `assetPayload`, ...); `.tsx` files render. The simulation projection runs entirely in the frontend; the backend only stores expected incomes.
-- A **scope** (`assetScopes` in `format.ts`) limits the overview, insights and assets tabs to some asset types. An empty list means everything. Scoped totals and history come from `/api/scope`.
+- A **scope** (`assetScopes` in `format.ts`) limits the overview, assets and trades tabs to some asset types. An empty list means everything. Scoped totals and history come from `/api/scope`.
 
 ### UI rules
 

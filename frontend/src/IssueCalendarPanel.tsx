@@ -6,7 +6,7 @@ import { formatNativeAmount } from "./assetRows";
 import { daysUntil, formatFxRate, formatKrw, maxDate, minDate, nativeTransactionAmount, today, transactionLabel } from "./format";
 import { buildIssues, firstIssueMonth, type IssueKind, issueKinds, issueSources, lastIssueMonth, monthDays, shiftMonth } from "./marketCalendar";
 import { StockButton } from "./StockChart";
-import type { AssetTransaction, Summary } from "./types";
+import type { AssetTransaction, AssetValuation } from "./types";
 import { PanelTitle } from "./ui";
 
 const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
@@ -17,12 +17,14 @@ const dotKinds = kinds.filter((kind) => kind !== "trade");
 const dayLabel = (date: string) => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일 (${weekdays[new Date(`${date}T00:00:00.000Z`).getUTCDay()]})`;
 
 /** A month of rate decisions, data, shocks, closures and the user's own dates. Tapping a day narrows the list to it. */
-export function IssueCalendarPanel({ summary, transactions }: { summary: Summary; transactions: AssetTransaction[] }) {
+export function IssueCalendarPanel({ assets, transactions }: { assets: AssetValuation[]; transactions: AssetTransaction[] }) {
   const [month, setMonth] = useState(thisMonth);
   const [day, setDay] = useState("");
-  const issues = useMemo(() => buildIssues(transactions, summary.assets), [transactions, summary.assets]);
+  const issues = useMemo(() => buildIssues(transactions, assets), [transactions, assets]);
   const inMonth = issues.filter((item) => item.date.startsWith(month));
-  const shown = day ? inMonth.filter((item) => item.date === day) : inMonth;
+  const [isPastShown, setIsPastShown] = useState(false);
+  const past = day || month !== thisMonth ? [] : inMonth.filter((item) => item.date < today);
+  const shown = day ? inMonth.filter((item) => item.date === day) : isPastShown ? inMonth : inMonth.slice(past.length);
 
   function show(next: string) {
     setMonth(next);
@@ -70,10 +72,12 @@ export function IssueCalendarPanel({ summary, transactions }: { summary: Summary
         })}
       </div>
       <div className="issueListHead">
-        <h3>{day ? dayLabel(day) : `${Number(month.slice(5))}월 전체`}</h3>
+        <h3>{day ? dayLabel(day) : month === thisMonth && !isPastShown ? "다가오는 일정" : `${Number(month.slice(5))}월 전체`}</h3>
         {day && <Button label="한 달 보기" variant="ghost" onClick={() => setDay("")} />}
+        {past.length > 0 && <Button label={isPastShown ? "지난 일정 접기" : `지난 일정 ${past.length}개`} variant="ghost" onClick={() => setIsPastShown(!isPastShown)} />}
         {!day && month !== thisMonth && <Button label="이번 달로" variant="ghost" onClick={() => show(thisMonth)} />}
       </div>
+      {shown.length === 0 && <span className="emptyText">남은 일정이 없습니다.</span>}
       <ul className="issueList">
         {shown.map((item) => {
           const left = daysUntil(item.date) ?? -1;

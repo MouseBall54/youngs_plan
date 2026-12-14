@@ -5,35 +5,11 @@ import type {
   CashFlowMonthRow,
   CashFlowReportItem,
   CashFlowReportType,
-  PerformanceRow,
   TransactionFlowSummary
-} from "./InsightsView";
+} from "./CashFlowPanel";
 import { isInternalCashMove, isZeroQuantityTrade, compactKrw, compactSignedKrw, nativeTransactionAmount, typeColors } from "./format";
-import { assetDetailItems, assetTickers, companyRows, normalizeAssetName, roundNumber } from "./assetRows";
+import { assetTickers, companyRows, normalizeAssetName, roundNumber } from "./assetRows";
 import { addMonths, simulationAssetAvailability, simulationMaturity } from "./simulation";
-
-export function performanceRows(assets: AssetValuation[], direction: "top" | "bottom", isMerged: boolean): PerformanceRow[] {
-  const rows = assetDetailItems(
-    assets.filter((asset) => asset.valueKrw > 0 && asset.costKrw > 0),
-    0,
-    0,
-    isMerged
-  ).filter((asset) => asset.gainRate !== null && (direction === "top" ? asset.gainRate > 0 : asset.gainRate < 0));
-
-  return rows
-    .sort((a, b) => (direction === "top" ? (b.gainRate ?? 0) - (a.gainRate ?? 0) : (a.gainRate ?? 0) - (b.gainRate ?? 0)))
-    .slice(0, 3)
-    .map((asset) => ({
-      key: asset.key,
-      label: asset.name,
-      detail: [asset.accounts.length > 1 ? `계좌 ${asset.accounts.length}개` : asset.accounts[0].name, asset.tickers.join(", ")].filter(Boolean).join(" · "),
-      tickers: asset.tickers,
-      accountId: asset.accounts.length === 1 ? asset.accounts[0].id : undefined,
-      valueKrw: asset.valueKrw,
-      gainKrw: asset.gainKrw,
-      gainRate: asset.gainRate
-    }));
-}
 
 /** Movers come per ticker; the share classes of one company are one mover. */
 export function mergedMovers(movers: DayChange["movers"], assets: AssetValuation[]) {
