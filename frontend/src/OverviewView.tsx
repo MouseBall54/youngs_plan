@@ -444,7 +444,7 @@ function ChangeCauses({ change }: { change: HistoryChange }) {
           </div>
         ))}
         <div className="changeProfit">
-          <dt>이 기간 투자 손익</dt>
+          <dt>기간 손익</dt>
           <dd className={gainClass(change.profitKrw)}>
             {compactSignedKrw(change.profitKrw)} <small>{formatSignedPercent(change.profitRate)}</small>
           </dd>

@@ -72,20 +72,20 @@ function ReportBody({ payload }: { payload: ThemeReportPayload }) {
   return (
     <>
       <p className="themeHeadline">{payload.headline}</p>
-      <h3>테마</h3>
-      <ul className="reviewPoints">
-        {payload.themes.map((theme) => (
-          <li key={theme.title}>
-            <strong>{theme.title}</strong>
-            <p>{theme.why}</p>
-            <p><b>위험</b> {theme.risk}</p>
-          </li>
-        ))}
-      </ul>
       <h3>5종목</h3>
       <div className="themePicks">
         {payload.picks.map((pick) => (
           <Pick key={pick.ticker} pick={pick} />
+        ))}
+      </div>
+      <h3>테마와 위험</h3>
+      <div className="themeTopics">
+        {payload.themes.map((theme) => (
+          <details key={theme.title}>
+            <summary>{theme.title}</summary>
+            <p>{theme.why}</p>
+            <p><b>위험</b> {theme.risk}</p>
+          </details>
         ))}
       </div>
       <details>

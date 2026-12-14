@@ -13,14 +13,7 @@ import { Segmented } from "./ui";
 const kindLabels: Record<TradeKind, string> = { buy: "매수", sell: "매도", dividend: "배당·이자" };
 const allStocks = "all";
 
-/** Value against cost of the stocks and bonds in view, together or one at a time, with their trades on the line. */
-export function HoldingChart({
-  summary,
-  types,
-  accountId,
-  transactions,
-  showKrwForUsd
-}: {
+type Props = {
   /** Reloads the chart whenever the figures of the screen do. */
   summary: Summary;
   /** Empty for every type. */
@@ -28,7 +21,21 @@ export function HoldingChart({
   accountId: string | null;
   transactions: AssetTransaction[];
   showKrwForUsd: boolean;
-}) {
+};
+
+/** Beside the list where there is room; on a phone folded above it, and loaded once opened. */
+export function HoldingChart(props: Props) {
+  const [isOpen, setIsOpen] = useState(() => window.matchMedia("(min-width: 1000px)").matches);
+  return (
+    <details className="holdingChart" open={isOpen} onToggle={(event) => setIsOpen(event.currentTarget.open)}>
+      <summary>평가액과 원금 그래프</summary>
+      {isOpen && <HoldingChartBody {...props} />}
+    </details>
+  );
+}
+
+/** Value against cost of the stocks and bonds in view, together or one at a time, with their trades on the line. */
+function HoldingChartBody({ summary, types, accountId, transactions, showKrwForUsd }: Props) {
   const [histories, setHistories] = useState<HoldingHistories | null>(null);
   const [error, setError] = useState("");
   const [pickedStock, setPickedStock] = useState(allStocks);
@@ -64,7 +71,7 @@ export function HoldingChart({
     return dayMarkers(trades, points.map((point) => point.date));
   }, [transactions, shown, accountId, points]);
 
-  if (histories !== null && inView.length === 0) return null;
+  if (histories !== null && inView.length === 0) return <span className="emptyText">그래프로 볼 종목이 없습니다.</span>;
 
   const money = (value: number) => formatNativeAmount(value, isNative ? "USD" : "KRW");
   const ticks = timelineChartYAxisTicks(points.flatMap((point) => [point.value, point.cost]));
@@ -87,7 +94,7 @@ export function HoldingChart({
   }
 
   return (
-    <div className="holdingChart">
+    <>
       <Selector
         label="그래프로 볼 종목"
         isLabelHidden
@@ -198,7 +205,7 @@ export function HoldingChart({
           </ul>
         </>
       )}
-    </div>
+    </>
   );
 }
 

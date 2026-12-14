@@ -395,29 +395,25 @@ function aggregateSimulationLockedItems(items: Array<Omit<SimulationLockedItem, 
   return Array.from(grouped.values()).sort((a, b) => b.amountKrw - a.amountKrw);
 }
 
-export function buildSimulationAssumptionSummary(assets: SimulationAssetRow[]) {
-  const summary = [
-    { key: "liquid", label: "즉시 가능", assets: assets.filter((asset) => asset.state === "liquid") },
-    { key: "scheduled", label: "해제 예정", assets: assets.filter((asset) => asset.state === "scheduled") },
-    { key: "unavailable", label: "기간 내 불가", assets: assets.filter((asset) => asset.state === "unavailable") },
-    {
-      key: "account",
-      label: "계좌 제한",
-      assets: assets.filter((asset) => asset.state !== "liquid" && asset.blockReason === "account")
-    },
-    {
-      key: "asset",
-      label: "자산 제한",
-      assets: assets.filter((asset) => asset.state !== "liquid" && asset.blockReason !== "account")
-    }
-  ];
+/** The months worth a look: the first, the last, and any that differ from the usual month or free something locked. */
+export function keySimulationPoints(points: SimulationPoint[]) {
+  const changes = points.map((point, index) => (index === 0 ? null : point.totalValueKrw - points[index - 1].totalValueKrw));
+  const counts = new Map<number | null, number>();
+  for (const change of changes.slice(1)) counts.set(change, (counts.get(change) ?? 0) + 1);
+  const usual = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return points.filter(
+    ({ detail }, index) => index === 0 || index === points.length - 1 || changes[index] !== usual || detail.releasedAssets.length + detail.releasedIncomes.length > 0
+  );
+}
 
-  return summary.map((item) => ({
-    key: item.key,
-    label: item.label,
-    count: item.assets.length,
-    valueKrw: item.assets.reduce((sum, asset) => sum + asset.valueKrw, 0)
-  }));
+/** One-time money of the same name and day that only differs in when it can be used is one payment. */
+export function groupSimulationIncomes(incomes: SimulationIncome[]): SimulationIncome[][] {
+  const groups = new Map<string, SimulationIncome[]>();
+  for (const income of incomes) {
+    const key = income.type === "one_time" ? `${income.startDate}:${income.name}` : income.id;
+    groups.set(key, [...(groups.get(key) ?? []), income]);
+  }
+  return [...groups.values()];
 }
 
 export function buildSimulationAssumptionGroups(assets: SimulationAssetRow[]) {

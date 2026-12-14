@@ -334,35 +334,36 @@ export function TransactionList({
 
   return (
     <>
-      <TextInput
-        label="거래 검색"
-        isLabelHidden
-        htmlName="transactionSearch"
-        type="search"
-        hasClear
-        startIcon={<Search size={16} />}
-        placeholder="종목명, 티커, 메모 검색"
-        value={search}
-        onChange={setSearch}
-      />
-      <div className="transactionFilters">
-        <div className="transactionSummary" role="group" aria-label="거래 유형 필터">
-          {filterOptions.map((option) => (
-            <ToggleButton
-              key={option.key}
-              label={`${option.label} ${option.count.toLocaleString("ko-KR")}건`}
-              isPressed={transactionFilter === option.key}
-              onPressedChange={() => setTransactionFilter(option.key)}
-            />
-          ))}
-        </div>
+      <div className="assetToolbar">
+        <TextInput
+          label="거래 검색"
+          isLabelHidden
+          htmlName="transactionSearch"
+          type="search"
+          hasClear
+          startIcon={<Search size={16} />}
+          placeholder="종목명, 티커, 메모 검색"
+          value={search}
+          onChange={setSearch}
+        />
         <Selector
           label="계좌"
+          isLabelHidden
           htmlName="transactionAccountFilter"
           value={accountFilter}
           options={[{ value: "all", label: "전체 계좌" }, ...accountOptions.map((account) => ({ value: account.id, label: account.name }))]}
           onChange={setAccountFilter}
         />
+      </div>
+      <div className="transactionSummary" role="group" aria-label="거래 유형 필터">
+        {filterOptions.map((option) => (
+          <ToggleButton
+            key={option.key}
+            label={`${option.label} ${option.count.toLocaleString("ko-KR")}`}
+            isPressed={transactionFilter === option.key}
+            onPressedChange={() => setTransactionFilter(option.key)}
+          />
+        ))}
       </div>
       <div className="transactionList">
         {filteredTransactions.length === 0 && <span className="emptyText">선택한 조건의 거래가 없습니다.</span>}

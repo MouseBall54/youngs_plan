@@ -43,9 +43,9 @@ export const marketLabels: Record<AssetMarket, string> = {
 
 export const rangeLabels: Record<string, string> = {
   "1w": "1주",
-  "1m": "1개월",
-  "3m": "3개월",
-  "6m": "6개월",
+  "1m": "1달",
+  "3m": "3달",
+  "6m": "6달",
   "1y": "1년",
   "2y": "2년",
   "3y": "3년",
