@@ -2741,7 +2741,9 @@ button[aria-label="달력 열기"]::after {
 
 .themeReport {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  min-width: 0;
 }
 
 .themeReport .themeHeadline {
@@ -2795,4 +2797,53 @@ button[aria-label="달력 열기"]::after {
   margin-top: 8px;
   font-size: 13px;
   font-weight: 700;
+}
+
+.pastReports > details {
+  border-top: 1px solid var(--color-border);
+}
+
+.pastReports > details > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+}
+
+.pastReports > details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.pastReports > details > summary small {
+  flex: none;
+}
+
+.pastReports > details > summary strong {
+  flex: 1;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pastReports > details > summary::after {
+  content: "▾";
+  color: var(--color-text-secondary);
+}
+
+.pastReports > details[open] > summary::after {
+  content: "▴";
+}
+
+.pastReports > details[open] > summary strong {
+  font-weight: 700;
+}
+
+.pastReports > details > .themeReport {
+  padding-bottom: 16px;
+}
+
+.pastReports > nav {
+  justify-content: center;
+  margin-top: 12px;
 }

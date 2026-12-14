@@ -18,6 +18,7 @@ const text = z.string().trim().min(1);
 
 /** What the model has to answer. Links are shown in the app, so only web addresses pass. */
 export const themeAnswer = z.object({
+  title: text,
   headline: text,
   themes: z.array(z.object({ title: text, why: text, risk: text })).min(1).max(4),
   picks: z.array(z.object({ name: text, ticker: text, market: z.enum(["domestic", "us"]), theme: text, reason: text, evidence: text, risk: text, exitSign: text })).length(5),
@@ -34,8 +35,9 @@ const pick = strings("name", "ticker", "market", "theme", "reason", "evidence", 
 const answerSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["headline", "themes", "picks", "sources"],
+  required: ["title", "headline", "themes", "picks", "sources"],
   properties: {
+    title: { type: "string" },
     headline: { type: "string" },
     themes: { type: "array", minItems: 1, maxItems: 4, items: strings("title", "why", "risk") },
     picks: { type: "array", minItems: 5, maxItems: 5, items: { ...pick, properties: { ...pick.properties, market: { enum: ["domestic", "us"] } } } },
@@ -58,6 +60,7 @@ export function buildPrompt(today: string, earlier: ThemeReport[]): string {
 - 특정 개인에게 맞춘 조언이 아닌 일반 분석입니다. 매수 금액, 비중, 목표 주가, 수익 보장은 쓰지 마세요.
 - 이미 많이 오른 종목은 그 사실을 위험에 밝히세요.
 - 읽는 사람은 일반 투자자입니다. 항목마다 1~3문장의 쉬운 존댓말로 쓰고, 전문 용어는 풀어 쓰세요. 마크다운 기호는 쓰지 마세요.
+- title은 나중에 목록에서 이 주를 알아볼 수 있는 제목입니다. 그 주의 핵심을 25자 안팎으로 쓰고, 날짜는 넣지 마세요. 예: "반도체 급락과 유가 안정"
 - headline은 이번 주 시장을 요약한 한 문장입니다.
 - ticker는 야후 파이낸스 기호입니다. 코스피는 005930.KS, 코스닥은 247540.KQ, 미국은 AAPL 형식이며 검색으로 확인하세요. market은 domestic 또는 us입니다.
 - sources에는 실제로 읽고 쓴 자료의 이름과 주소를 넣으세요.

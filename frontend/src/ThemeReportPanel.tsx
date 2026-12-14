@@ -1,20 +1,19 @@
 import { useEffect, useState } from "react";
-import { Selector } from "@astryxdesign/core/Selector";
+import { Pagination } from "@astryxdesign/core/Pagination";
 import { Compass } from "lucide-react";
 import { fetchThemeReports } from "./api";
 import { formatNativeAmount } from "./assetRows";
 import { formatDisplayDate, localDateString, marketLabels, shiftDate } from "./format";
 import { StockButton } from "./StockChart";
-import type { ThemeReport, ThemePick } from "./types";
+import type { ThemePick, ThemeReport, ThemeReportPayload } from "./types";
 import { PanelTitle } from "./ui";
 
-const weekLabel = (week: string) => `${formatDisplayDate(week)} 주`;
+const pageSize = 10;
 
-/** Market themes and five stocks, written every Monday by `npm run report:weekly`. Older weeks stay. */
+/** Market themes and five stocks, written every Monday by `npm run report:weekly`. The latest is open; older weeks are a list. */
 export function ThemeReportPanel() {
   const [reports, setReports] = useState<ThemeReport[] | null>(null);
   const [error, setError] = useState("");
-  const [week, setWeek] = useState("");
 
   useEffect(() => {
     fetchThemeReports()
@@ -22,56 +21,22 @@ export function ThemeReportPanel() {
       .catch((reason) => setError(reason instanceof Error ? reason.message : "주간 분석을 불러오지 못했습니다."));
   }, []);
 
-  const report = reports?.find((item) => item.week === week) ?? reports?.[0];
-  const isLate = report && report === reports?.[0] && report.week <= shiftDate(localDateString(), -7);
+  const latest = reports?.[0];
+  const isLate = latest && latest.week <= shiftDate(localDateString(), -7);
 
   return (
     <article className="insightPanel themeReport">
       <PanelTitle icon={<Compass />} title="주간 테마와 5종목" detail="매주 월요일 Claude가 인터넷 자료를 읽고 씁니다. 내 자산은 반영하지 않은 일반 분석이며, 틀릴 수 있습니다." />
       {error && <span className="emptyText" role="alert">{error}</span>}
       {reports?.length === 0 && <span className="emptyText">아직 저장된 분석이 없습니다. 월요일 아침에 첫 분석이 올라옵니다.</span>}
-      {report && reports && (
+      {latest && reports && (
         <>
-          {reports.length > 1 && (
-            <Selector
-              label="지난 분석"
-              htmlName="themeReportWeek"
-              value={report.week}
-              options={reports.map((item) => ({ value: item.week, label: weekLabel(item.week) }))}
-              onChange={setWeek}
-            />
-          )}
           <small>
-            {weekLabel(report.week)} · {formatDisplayDate(localDate(report.createdAt))} 작성
+            {formatDisplayDate(latest.week)} 주 · {formatDisplayDate(localDate(latest.createdAt))} 작성
             {isLate && " · 이번 주 분석은 아직 없습니다"}
           </small>
-          <p className="themeHeadline">{report.payload.headline}</p>
-          <h3>테마</h3>
-          <ul className="reviewPoints">
-            {report.payload.themes.map((theme) => (
-              <li key={theme.title}>
-                <strong>{theme.title}</strong>
-                <p>{theme.why}</p>
-                <p><b>위험</b> {theme.risk}</p>
-              </li>
-            ))}
-          </ul>
-          <h3>5종목</h3>
-          <div className="themePicks">
-            {report.payload.picks.map((pick) => (
-              <Pick key={pick.ticker} pick={pick} />
-            ))}
-          </div>
-          <details>
-            <summary>자료 출처 {report.payload.sources.length}개</summary>
-            <ul className="reviewSources">
-              {report.payload.sources.map((source) => (
-                <li key={source.url}>
-                  <a href={source.url} target="_blank" rel="noreferrer">{source.name}</a>
-                </li>
-              ))}
-            </ul>
-          </details>
+          <ReportBody payload={latest.payload} />
+          <PastReports reports={reports.slice(1)} />
         </>
       )}
     </article>
@@ -79,6 +44,63 @@ export function ThemeReportPanel() {
 }
 
 const localDate = (time: string) => new Date(time).toLocaleDateString("sv-SE");
+
+/** One line a week, newest first. Opening a week closes the one open before. */
+function PastReports({ reports }: { reports: ThemeReport[] }) {
+  const [page, setPage] = useState(1);
+  if (reports.length === 0) return null;
+  return (
+    <section className="pastReports">
+      <h3>지난 분석 {reports.length}개</h3>
+      {reports.slice((page - 1) * pageSize, page * pageSize).map((item) => (
+        <details name="pastReport" key={item.week}>
+          <summary>
+            <small>{formatDisplayDate(item.week)}</small>
+            <strong>{item.payload.title ?? item.payload.headline}</strong>
+          </summary>
+          <div className="themeReport">
+            <ReportBody payload={item.payload} />
+          </div>
+        </details>
+      ))}
+      {reports.length > pageSize && <Pagination label="지난 분석 페이지" page={page} totalItems={reports.length} pageSize={pageSize} onChange={setPage} />}
+    </section>
+  );
+}
+
+function ReportBody({ payload }: { payload: ThemeReportPayload }) {
+  return (
+    <>
+      <p className="themeHeadline">{payload.headline}</p>
+      <h3>테마</h3>
+      <ul className="reviewPoints">
+        {payload.themes.map((theme) => (
+          <li key={theme.title}>
+            <strong>{theme.title}</strong>
+            <p>{theme.why}</p>
+            <p><b>위험</b> {theme.risk}</p>
+          </li>
+        ))}
+      </ul>
+      <h3>5종목</h3>
+      <div className="themePicks">
+        {payload.picks.map((pick) => (
+          <Pick key={pick.ticker} pick={pick} />
+        ))}
+      </div>
+      <details>
+        <summary>자료 출처 {payload.sources.length}개</summary>
+        <ul className="reviewSources">
+          {payload.sources.map((source) => (
+            <li key={source.url}>
+              <a href={source.url} target="_blank" rel="noreferrer">{source.name}</a>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </>
+  );
+}
 
 /** Opens the same chart as any other stock, with the reasons below it. */
 function Pick({ pick }: { pick: ThemePick }) {

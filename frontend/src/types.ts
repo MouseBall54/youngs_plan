@@ -362,6 +362,8 @@ export type ThemePick = {
 };
 
 export type ThemeReportPayload = {
+  /** Short name for the list. The first report has none. */
+  title?: string;
   headline: string;
   themes: Array<{ title: string; why: string; risk: string }>;
   picks: ThemePick[];
