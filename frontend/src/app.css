@@ -552,7 +552,8 @@ small.negative {
   gap: 12px;
 }
 
-.overviewTrend {
+.overviewTrend,
+.overview > section:last-of-type {
   grid-column: 1 / -1;
 }
 
@@ -712,6 +713,12 @@ small.negative {
   border-radius: 3px;
 }
 
+.changeCard {
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
 .typeDetailButton {
   display: flex;
   width: 100%;
@@ -848,10 +855,31 @@ small.negative {
 }
 
 .cardFigures {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 16px;
   margin-top: 12px;
+}
+
+.cardFigures > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.cardFigures dt {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+.cardFigures dt > small {
+  display: block;
+  font-weight: var(--font-weight-normal);
+}
+
+.cardFigures dd {
+  font-size: var(--font-size-lg);
+  text-align: right;
 }
 
 .overviewDetail {
@@ -2837,6 +2865,14 @@ button[aria-label="달력 열기"]::after {
 /* ---------- Wide screens: the chart beside its figures ---------- */
 
 @media (min-width: 1000px) {
+  .overview {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .overview > section:last-of-type {
+    grid-column: auto;
+  }
+
   .overviewTrend {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 360px;
@@ -2848,10 +2884,40 @@ button[aria-label="달력 열기"]::after {
     grid-column: 1;
   }
 
-  .overviewTrend > .typeList {
+  .overviewTrend > .trendSide {
+    display: flex;
     grid-row: 1 / span 12;
     grid-column: 2;
-    align-self: start;
+    flex-direction: column;
+  }
+
+  /* The rows spread out so the list and the causes fill the height of the chart. */
+  .trendSide > .typeList {
+    flex: 1;
+    margin-top: 0;
+    border-top: 0;
+  }
+
+  /* Under four types the list is too short for that: it goes under the chart with the causes, and the other cards beside them. */
+  .overview:not(:has(.typeList > :nth-child(6))) > .overviewTrend {
+    display: block;
+    grid-row: span 3;
+    grid-column: span 2;
+  }
+
+  .overview:not(:has(.typeList > :nth-child(6))) .trendSide:has(.typeList) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    column-gap: 32px;
+    margin-top: 12px;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .overview:not(:has(.typeList > :nth-child(6))) .typeList ~ .changeCard {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+    margin-top: 0;
     border-top: 0;
   }
 
