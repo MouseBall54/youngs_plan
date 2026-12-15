@@ -64,6 +64,11 @@ const areaTitles: Record<Area, string> = {
 const trendModes: Record<TrendMode, string> = { day: "추이", month: "월별 변화" };
 const mixViews: Record<MixView, string> = { type: "종류", account: "계좌", currency: "통화" };
 const incomeViews = { "total-income": "구성", unrealized: "평가", realized: "실현", dividend: "배당", "total-cost": "원금" };
+const incomeNotes: Record<string, string> = {
+  "total-income-unrealized": "보유 중 · 미확정",
+  "total-income-realized": "이미 확정됨",
+  "total-income-dividend": "이미 받음"
+};
 const liquidViews = { schedule: "일정", liquid: "가능", locked: "제한" };
 
 /** Months shown for a period; shorter periods have too few bars to compare. */
@@ -225,18 +230,19 @@ export function OverviewView({
           <Segmented label="추이 기간" options={isMonthly ? monthRangeLabels : rangeLabels} value={isMonthly ? monthRange : range} onChange={onRangeChange} />
         </div>
         {typeError && <span className="emptyText" role="alert">{typeError}</span>}
-        {types.length > 1 && listBase && listNow && <TypeList title={title} base={listBase} now={listNow} types={types} picked={pickedType} onPick={setPickedType} />}
-        {typeView && change && (
-          <button type="button" className="typeDetailButton" aria-haspopup="dialog" onClick={() => open("change")}>
-            {focusTitle} 상세
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        )}
-      </section>
-
-      <section className="panel overviewCard">
-        <CardHeader title={typeView ? `${focusTitle} 변동 요인` : "변동 요인"} detail={change && changePeriod(change)} onOpen={change && (() => open("change"))} />
-        {change ? <ChangeCauses change={change} /> : <span className="emptyText">비교할 기록이 없습니다.</span>}
+        <div className="trendSide">
+          {types.length > 1 && listBase && listNow && <TypeList title={title} base={listBase} now={listNow} types={types} picked={pickedType} onPick={setPickedType} />}
+          {typeView && change && (
+            <button type="button" className="typeDetailButton" aria-haspopup="dialog" onClick={() => open("change")}>
+              {focusTitle} 상세
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          )}
+          <section className="overviewCard changeCard">
+            <CardHeader title={typeView ? `${focusTitle} 변동 요인` : "변동 요인"} detail={change && changePeriod(change)} onOpen={change && (() => open("change"))} />
+            {change ? <ChangeCauses change={change} /> : <span className="emptyText">비교할 기록이 없습니다.</span>}
+          </section>
+        </div>
       </section>
 
       <section className="panel overviewCard">
@@ -273,7 +279,7 @@ export function OverviewView({
       </section>
 
       <section className="panel overviewCard">
-        <CardHeader title="누적 손익" detail={investmentRate === null ? undefined : `보유 종목 ${formatSignedPercent(investmentRate)}`} onOpen={() => open("income")} />
+        <CardHeader title="누적 손익" detail="평가 + 실현 + 배당" onOpen={() => open("income")} />
         <strong className={`cardFigure ${isNative ? "" : gainClass(summary.totalIncomeKrw)}`}>
           {isNative ? <CurrencyAmount amounts={addAmounts(totalIncome.rows.map((row) => row.native?.amounts ?? {}))} signed /> : formatSignedKrw(summary.totalIncomeKrw)}
         </strong>
@@ -285,14 +291,21 @@ export function OverviewView({
         <dl className="cardFigures">
           {totalIncome.rows.map((row) => (
             <div key={row.id}>
-              <dt>{row.label}</dt>
+              <dt>
+                {row.label}
+                <small>{incomeNotes[row.id]}</small>
+                {row.id === "total-income-unrealized" && investmentRate !== null && <small>투자 종목 {formatSignedPercent(investmentRate)}</small>}
+              </dt>
               <dd className={isNative ? "" : gainClass(row.amountKrw)}>
                 {isNative ? <CurrencyAmount amounts={row.native?.amounts ?? {}} signed /> : compactSignedKrw(row.amountKrw)}
               </dd>
             </div>
           ))}
           <div>
-            <dt>원금</dt>
+            <dt>
+              원금
+              <small>보유 자산의 매입 금액</small>
+            </dt>
             <dd>{isNative ? <CurrencyAmount amounts={assetAmounts(assets, "cost")} /> : compactKrw(summary.totalCostKrw)}</dd>
           </div>
         </dl>
