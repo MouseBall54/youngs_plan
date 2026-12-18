@@ -21,6 +21,34 @@ export function tradeMarkers(trades: AssetTransaction[], dates: string[]): Trade
   });
 }
 
+/**
+ * The shares still held at the end of each date and the average price paid for them. Sales take the oldest shares first,
+ * as the ledger does, so a sale can move the average too. null while nothing is held.
+ */
+export function averageCostSteps(trades: AssetTransaction[], dates: string[]): ({ quantity: number; averageCost: number } | null)[] {
+  const ordered = [...trades].sort((a, b) => a.transactionDate.localeCompare(b.transactionDate) || (a.transactionType === "buy" ? -1 : 1) - (b.transactionType === "buy" ? -1 : 1));
+  const lots: { quantity: number; price: number }[] = [];
+  let next = 0;
+  return dates.map((date) => {
+    for (; next < ordered.length && ordered[next].transactionDate <= date; next++) {
+      const trade = ordered[next];
+      if (trade.transactionType === "buy") {
+        lots.push({ quantity: trade.quantity ?? 0, price: trade.price ?? 0 });
+        continue;
+      }
+      let left = trade.quantity ?? 0;
+      while (left > 1e-9 && lots.length > 0) {
+        const used = Math.min(left, lots[0].quantity);
+        lots[0].quantity -= used;
+        left -= used;
+        if (lots[0].quantity <= 1e-9) lots.shift();
+      }
+    }
+    const quantity = lots.reduce((sum, lot) => sum + lot.quantity, 0);
+    return quantity > 1e-9 ? { quantity, averageCost: lots.reduce((sum, lot) => sum + lot.quantity * lot.price, 0) / quantity } : null;
+  });
+}
+
 export type SaleTotals = {
   quantity: number;
   proceedsNative: number;

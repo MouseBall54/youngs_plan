@@ -8,7 +8,7 @@ import { timelineChartYAxisTicks } from "./chartScale";
 import { buildOverviewCurrencyBreakdown } from "./currencySummary";
 import { formatDisplayDate, formatQuantity, formatSignedKrw, formatSignedPercent, gainClass, isFixedType, nativeTransactionAmount, shiftDate, today } from "./format";
 import { realizedGainDetailRow } from "./metricDetailGroups";
-import { saleTotals, tradeMarkers } from "./stockTrades";
+import { averageCostSteps, saleTotals, tradeMarkers } from "./stockTrades";
 import { chartAxisPoints } from "./TimelineChart";
 import type { AssetTransaction, AssetValuation, StockFigures, StockPrice } from "./types";
 import { Segmented } from "./ui";
@@ -122,6 +122,7 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
   const startDate = range === "trades" ? (firstTrade ? shiftDate(firstTrade, -30) : "") : shiftDate(today, -rangeDays[range]);
   const points = useMemo(() => (prices ?? []).filter((point) => point.date >= startDate), [prices, startDate]);
   const markers = useMemo(() => tradeMarkers(trades, points.map((point) => point.date)), [trades, points]);
+  const costSteps = useMemo(() => averageCostSteps(trades, points.map((point) => point.date)), [trades, points]);
 
   const currency = prices?.[0]?.currency ?? held[0]?.currency ?? "KRW";
   const money = (value: number) => formatNativeAmount(value, currency);
@@ -139,13 +140,24 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
   const ticks = timelineChartYAxisTicks([
     ...points.map((point) => point.price),
     ...markers.map((marker) => marker.price),
-    ...(averageCost === null ? [] : [averageCost])
+    ...costSteps.flatMap((step) => (step ? [step.averageCost] : []))
   ]);
   const step = points.length > 1 ? (width - left - right) / (points.length - 1) : 0;
   const toX = (index: number) => left + index * step;
   const toY = (value: number) => height - bottom - ((value - ticks[0]) / (ticks.at(-1)! - ticks[0])) * (height - top - bottom);
+  // A step for each change of the average: it holds until the next trading day, and breaks while nothing is held.
+  const costPath = costSteps
+    .map((step, index) => {
+      if (step === null) return "";
+      const y = toY(step.averageCost);
+      const end = toX(Math.min(index + 1, points.length - 1));
+      return `${costSteps[index - 1] == null ? "M" : "L"}${toX(index)} ${y}H${end}`;
+    })
+    .join("");
   const activeIndex = activeDate === null ? points.length - 1 : points.findLastIndex((point) => point.date <= activeDate);
   const active = points[activeIndex];
+  const activeStep = costSteps[activeIndex];
+  const activeGain = active && activeStep ? (active.price - activeStep.averageCost) * activeStep.quantity : null;
   const latestPrice = prices?.at(-1)?.price ?? null;
 
   function selectAt(event: PointerEvent<SVGSVGElement>) {
@@ -277,7 +289,7 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
                   </g>
                 ))}
               </g>
-              {averageCost !== null && <line className="averageCostLine" x1={left} x2={width - right} y1={toY(averageCost)} y2={toY(averageCost)} />}
+              {costPath && <path className="averageCostLine" d={costPath} fill="none" vectorEffect="non-scaling-stroke" />}
               <polyline className="totalLine" points={points.map((point, index) => `${toX(index)},${toY(point.price)}`).join(" ")} vectorEffect="non-scaling-stroke" />
               {activeDate !== null && active && (
                 <g className="chartTooltip">
@@ -307,7 +319,7 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
                 <TradeSymbol side={side} /> {sideLabels[side]} {trades.filter((trade) => trade.transactionType === side).length}건
               </span>
             ))}
-            {averageCost !== null && (
+            {costPath && (
               <span>
                 <svg className="tradeSymbol" viewBox="0 0 12 10" aria-hidden="true">
                   <line className="averageCostLine" x1="0" x2="12" y1="5" y2="5" />
@@ -319,7 +331,13 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
           <p className="stockReadout">
             <strong>
               {formatDisplayDate(active.date)} 종가 {money(active.price)}
+              {activeStep && ` · 평균 매수가 ${money(activeStep.averageCost)}`}
             </strong>
+            {activeStep && activeGain !== null && (
+              <span className={gainClass(activeGain)}>
+                {formatQuantity(activeStep.quantity)}주 평가손익 {signedNative(activeGain, currency)} · {formatSignedPercent((active.price / activeStep.averageCost - 1) * 100)}
+              </span>
+            )}
             {activeDate !== null &&
               markers
                 .filter((marker) => marker.index === activeIndex)
