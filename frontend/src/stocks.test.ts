@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { companyRows } from "./assetRows";
 import { mergedMovers } from "./insights";
-import { soldRows, tradeMarkers } from "./stockTrades";
+import { averageCostSteps, soldRows, tradeMarkers } from "./stockTrades";
 import type { AssetTransaction, AssetValuation } from "./types";
 
 const lot = (input: Partial<AssetValuation>) =>
@@ -68,6 +68,26 @@ describe("tradeMarkers", () => {
     expect(tradeMarkers([trade({ transactionDate: "2026-01-04" })], dates)[0].index).toBe(0);
     expect(tradeMarkers([trade({ transactionDate: "2026-01-09" })], dates)[0].index).toBe(2);
     expect(tradeMarkers([trade({ transactionDate: "2025-12-30" })], dates)).toEqual([]);
+  });
+});
+
+describe("averageCostSteps", () => {
+  const trade = (input: Partial<AssetTransaction>) => ({ transactionType: "buy", quantity: 1, price: 10, ...input }) as AssetTransaction;
+
+  it("follows the average through buys and first-in-first-out sales, and has none while nothing is held", () => {
+    const trades = [
+      trade({ transactionDate: "2026-01-02", quantity: 2, price: 10 }),
+      trade({ transactionDate: "2026-01-04", quantity: 2, price: 20 }),
+      trade({ transactionDate: "2026-01-05", transactionType: "sell", quantity: 3, price: 30 }),
+      trade({ transactionDate: "2026-01-06", transactionType: "sell", quantity: 1, price: 30 })
+    ];
+    expect(averageCostSteps(trades, ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-05", "2026-01-06"]).map((step) => step && [step.quantity, step.averageCost])).toEqual([
+      null,
+      [2, 10],
+      [2, 10],
+      [1, 20],
+      null
+    ]);
   });
 });
 
