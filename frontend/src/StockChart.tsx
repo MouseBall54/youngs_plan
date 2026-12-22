@@ -154,7 +154,10 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
       return `${costSteps[index - 1] == null ? "M" : "L"}${toX(index)} ${y}H${end}`;
     })
     .join("");
-  const activeIndex = activeDate === null ? points.length - 1 : points.findLastIndex((point) => point.date <= activeDate);
+  // A date picked before the shown range (after switching to a shorter one) counts as no pick: the latest day shows.
+  const pickedIndex = activeDate === null ? -1 : points.findLastIndex((point) => point.date <= activeDate);
+  const isPicked = pickedIndex >= 0;
+  const activeIndex = isPicked ? pickedIndex : points.length - 1;
   const active = points[activeIndex];
   const activeStep = costSteps[activeIndex];
   const activeGain = active && activeStep ? (active.price - activeStep.averageCost) * activeStep.quantity : null;
@@ -291,7 +294,7 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
               </g>
               {costPath && <path className="averageCostLine" d={costPath} fill="none" vectorEffect="non-scaling-stroke" />}
               <polyline className="totalLine" points={points.map((point, index) => `${toX(index)},${toY(point.price)}`).join(" ")} vectorEffect="non-scaling-stroke" />
-              {activeDate !== null && active && (
+              {isPicked && (
                 <g className="chartTooltip">
                   <line x1={toX(activeIndex)} x2={toX(activeIndex)} y1={top} y2={height - bottom} vectorEffect="non-scaling-stroke" />
                   <circle className="activeTotalPoint" cx={toX(activeIndex)} cy={toY(active.price)} r="3" />
@@ -300,7 +303,7 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
               {markers.map((marker) => (
                 <path
                   key={`${marker.index}-${marker.side}`}
-                  className={`tradeMarker ${marker.side}${activeDate !== null && marker.index === activeIndex ? " active" : ""}`}
+                  className={`tradeMarker ${marker.side}${isPicked && marker.index === activeIndex ? " active" : ""}`}
                   // The tip touches the traded price: a buy points up at it from below, a sale down from above.
                   d={marker.side === "buy" ? "M0 0 4.5 8H-4.5Z" : "M0 0 4.5 -8H-4.5Z"}
                   transform={`translate(${toX(marker.index)} ${toY(marker.price)})`}
@@ -338,7 +341,7 @@ export function StockChart({ name, tickers, accountId, range: firstRange = "trad
                 {formatQuantity(activeStep.quantity)}주 평가손익 {signedNative(activeGain, currency)} · {formatSignedPercent((active.price / activeStep.averageCost - 1) * 100)}
               </span>
             )}
-            {activeDate !== null &&
+            {isPicked &&
               markers
                 .filter((marker) => marker.index === activeIndex)
                 .flatMap((marker) => marker.trades)
